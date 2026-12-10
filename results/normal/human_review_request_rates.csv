@@ -1,0 +1,10 @@
+﻿model,policy,problem_model_replication_trials,review_requested_trials,review_request_rate_percent,stage3_flag_trials,stage4_flag_trials,stage5b_flag_trials,execution_or_pipeline_incomplete_trials,stage5a_M0_flag_trials,stage5a_M1_flag_trials
+Qwen3.8:27B,M0_only,240,23,9.583333333333334,0,1,9,15,0,3
+Qwen3.8:27B,M1_only,240,23,9.583333333333334,0,1,9,15,0,3
+Qwen3.8:27B,M0_M1_research_standard,240,23,9.583333333333334,0,1,9,15,0,3
+GPT-6 Luna,M0_only,240,61,25.416666666666668,2,53,13,1,0,1
+GPT-6 Luna,M1_only,240,61,25.416666666666668,2,53,13,1,0,1
+GPT-6 Luna,M0_M1_research_standard,240,61,25.416666666666668,2,53,13,1,0,1
+ALL,M0_only,480,84,17.5,2,54,22,16,0,4
+ALL,M1_only,480,84,17.5,2,54,22,16,0,4
+ALL,M0_M1_research_standard,480,84,17.5,2,54,22,16,0,4

@@ -1,0 +1,5 @@
+﻿model,target,m0_judgment,m1_judgment,comparable_pairs
+GPT-6 Luna,question_validity,valid,valid,598
+GPT-6 Luna,target_answer_correctness,correct,correct,598
+Qwen3.8:27B,question_validity,valid,valid,567
+Qwen3.8:27B,target_answer_correctness,correct,correct,567

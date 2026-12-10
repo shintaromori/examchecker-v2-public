@@ -1,0 +1,13 @@
+﻿model,target,planned_pairs,comparable_pairs,not_comparable_pairs,unchanged_pairs,changed_pairs,agreement_percent_among_comparable,prompt_hash_mismatch_or_unavailable_rows,stage6_condition_mismatch_rows,incomplete_stage5a_rows,absent_variant_rows
+GPT-6 Luna,question_validity,600,598,2,598,0,100.0,0,0,0,2
+GPT-6 Luna,target_answer_correctness,600,598,2,598,0,100.0,0,0,0,2
+Qwen3.8:27B,question_validity,600,567,33,567,0,100.0,29,27,2,4
+Qwen3.8:27B,target_answer_correctness,600,567,33,567,0,100.0,29,27,2,4
+GPT-6 Luna,question_validity,,0,2,,,,,,,
+GPT-6 Luna,target_answer_correctness,,0,2,,,,,,,
+Qwen3.8:27B,question_validity,,0,27,,,,,,,
+Qwen3.8:27B,question_validity,,0,2,,,,,,,
+Qwen3.8:27B,question_validity,,0,4,,,,,,,
+Qwen3.8:27B,target_answer_correctness,,0,27,,,,,,,
+Qwen3.8:27B,target_answer_correctness,,0,2,,,,,,,
+Qwen3.8:27B,target_answer_correctness,,0,4,,,,,,,

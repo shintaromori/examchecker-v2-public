@@ -1,0 +1,11 @@
+﻿model,candidate_category,all_stage4_text_records,issue_or_uncertain_text_records,pass_or_other_text_records,classification_method
+GPT-6 Luna,domain_or_condition,3,3,0,first-match keyword heuristic; not expert validated
+GPT-6 Luna,other_or_general,21,21,0,first-match keyword heuristic; not expert validated
+GPT-6 Luna,source_or_figure,27,27,0,first-match keyword heuristic; not expert validated
+GPT-6 Luna,wording_ambiguity,5,5,0,first-match keyword heuristic; not expert validated
+Qwen3.8:27B,domain_or_condition,40,0,40,first-match keyword heuristic; not expert validated
+Qwen3.8:27B,mathematical_terminology,2,0,2,first-match keyword heuristic; not expert validated
+Qwen3.8:27B,notation,54,1,53,first-match keyword heuristic; not expert validated
+Qwen3.8:27B,other_or_general,58,0,58,first-match keyword heuristic; not expert validated
+Qwen3.8:27B,source_or_figure,11,0,11,first-match keyword heuristic; not expert validated
+Qwen3.8:27B,wording_ambiguity,52,0,52,first-match keyword heuristic; not expert validated

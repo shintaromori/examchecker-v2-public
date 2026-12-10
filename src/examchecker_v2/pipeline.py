@@ -1,0 +1,1229 @@
+from __future__ import annotations
+
+import errno
+import json
+import math
+import socket
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any
+from urllib.error import HTTPError
+
+from examchecker_v2.config import AppConfig
+from examchecker_v2 import db
+from examchecker_v2.models import (
+    AuditPersistenceError,
+    BudgetError,
+    LLMRequest,
+    LLMResult,
+    ProviderError,
+    ProviderResponseStorageError,
+    StageInputError,
+    StageOutputError,
+)
+from examchecker_v2.providers import LLMClient, create_client
+from examchecker_v2.stages import stage1, stage2, stage3, stage4, stage5a, stage5b
+from examchecker_v2.stages.contracts import validate_output
+from examchecker_v2.stages.output_instructions import build_system_prompt
+from examchecker_v2.stages.output_validation import (
+    RULES_VERSION,
+    OutputIssue,
+    inspect_decoded_output,
+    raw_output_sha256,
+    scan_raw_json_strings,
+)
+from examchecker_v2.stages.stage6 import build_report
+
+StageBuilder = Callable[[str, str], tuple[str, str, dict, list]]
+ClientFactory = Callable[[AppConfig, Any], LLMClient]
+
+BUILDERS: dict[str, Callable] = {
+    "stage1": stage1.build,
+    "stage2": stage2.build,
+    "stage3": stage3.build,
+    "stage4": stage4.build,
+    "stage5b": stage5b.build,
+}
+
+MAX_PROVIDER_ATTEMPTS = 3
+MAX_STAGE5_ALIGNMENT_ATTEMPTS = 3
+MAX_OUTPUT_QUALITY_ATTEMPTS = 2
+_RETRYABLE_NETWORK_ERRNOS = {
+    errno.EAGAIN,
+    errno.ECONNABORTED,
+    errno.ECONNREFUSED,
+    errno.ECONNRESET,
+    errno.EHOSTUNREACH,
+    errno.ENETUNREACH,
+    errno.EPIPE,
+    errno.ETIMEDOUT,
+}
+
+
+def _exception_causes(error: BaseException) -> list[BaseException]:
+    pending = [error.__cause__, error.__context__]
+    seen: set[int] = set()
+    causes: list[BaseException] = []
+    while pending:
+        cause = pending.pop()
+        if cause is None or id(cause) in seen:
+            continue
+        seen.add(id(cause))
+        causes.append(cause)
+        reason = getattr(cause, "reason", None)
+        if isinstance(reason, BaseException):
+            pending.append(reason)
+        pending.extend((cause.__cause__, cause.__context__))
+    return causes
+
+
+def _is_retryable_provider_error(error: ProviderError) -> bool:
+    for cause in _exception_causes(error):
+        if isinstance(cause, HTTPError):
+            if cause.code in {408, 429} or 500 <= cause.code < 600:
+                return True
+            continue
+        if isinstance(cause, (TimeoutError, ConnectionError)):
+            return True
+        if isinstance(cause, socket.gaierror) and cause.errno == socket.EAI_AGAIN:
+            return True
+        if isinstance(cause, OSError) and cause.errno in _RETRYABLE_NETWORK_ERRNOS:
+            return True
+    return False
+
+
+def _retry_after_seconds(error: ProviderError) -> float | None:
+    for cause in _exception_causes(error):
+        if not isinstance(cause, HTTPError) or cause.headers is None:
+            continue
+        value = cause.headers.get("Retry-After")
+        if value is None:
+            continue
+        value = value.strip()
+        try:
+            delay = float(value)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(value)
+            except (IndexError, OverflowError, TypeError, ValueError):
+                return None
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            delay = (retry_at - datetime.now(timezone.utc)).total_seconds()
+        if not math.isfinite(delay):
+            return None
+        return max(0.0, delay)
+    return None
+
+
+def _retry_delay_seconds(error: ProviderError, attempt: int) -> float:
+    retry_after = _retry_after_seconds(error)
+    if retry_after is not None:
+        return retry_after
+    return float(2 ** (attempt - 1))
+
+
+def _stage5_alignment_error(
+    stage: str,
+    output: Any,
+    expected_numbers: list[int],
+) -> str | None:
+    if stage not in {"stage5a", "stage5b"} or not isinstance(output, dict):
+        return None
+    subquestions = output.get("subquestions")
+    if not isinstance(subquestions, list) or not all(
+        isinstance(item, dict) for item in subquestions
+    ):
+        return None
+    actual_numbers = [item.get("subquestion_number") for item in subquestions]
+    if len(actual_numbers) == len(expected_numbers) and all(
+        type(actual) is int and actual == expected
+        for actual, expected in zip(actual_numbers, expected_numbers, strict=True)
+    ):
+        return None
+    return (
+        f"{stage} expected subquestion numbers {expected_numbers} exactly once; "
+        f"received {actual_numbers}"
+    )
+
+
+def _wait_for_retry(delay_seconds: float) -> None:
+    time.sleep(delay_seconds)
+
+
+def normalize_stage(stage: str) -> str:
+    aliases = {
+        "1": "stage1",
+        "2": "stage2",
+        "3": "stage3",
+        "4": "stage4",
+        "5a": "stage5a",
+        "5b": "stage5b",
+        "6": "stage6",
+    }
+    normalized = aliases.get(stage.lower(), stage.lower())
+    if normalized not in {*BUILDERS, "stage5a", "stage6"}:
+        raise ValueError(f"unknown stage: {stage}")
+    return normalized
+
+
+def _cost_reservation(
+    request_json: str, settings: Any, config: AppConfig
+) -> float:
+    if config.max_cloud_calls <= 0 or config.max_cloud_cost_usd <= 0:
+        raise BudgetError("Cloud budget is disabled; set positive call and cost limits")
+    if (
+        settings.input_price_per_million is None
+        or settings.output_price_per_million is None
+    ):
+        raise BudgetError("Cloud model input/output prices must be configured")
+    input_token_upper_bound = _input_token_upper_bound(request_json)
+    if input_token_upper_bound > settings.max_input_tokens:
+        raise BudgetError(
+            "conservative input token bound exceeds the configured model limit"
+        )
+    reserved = (
+        input_token_upper_bound * settings.input_price_per_million
+        + settings.max_output_tokens * settings.output_price_per_million
+    ) / 1_000_000
+    return reserved
+
+
+def _input_token_upper_bound(request_json: str) -> int:
+    return len(request_json.encode("utf-8")) + 1024
+
+
+def _actual_cost(
+    result: LLMResult, settings: Any
+) -> float | None:
+    if settings.provider != "openai":
+        return 0.0
+    if result.input_tokens is None or result.output_tokens is None:
+        return None
+    if (
+        settings.input_price_per_million is None
+        or settings.output_price_per_million is None
+    ):
+        return None
+    return (
+        result.input_tokens * settings.input_price_per_million
+        + result.output_tokens * settings.output_price_per_million
+    ) / 1_000_000
+
+
+def _output_attempt_limit(stage: str) -> int:
+    if stage in {"stage5a", "stage5b"}:
+        return MAX_STAGE5_ALIGNMENT_ATTEMPTS
+    if stage in {"stage2", "stage3", "stage4"}:
+        return MAX_OUTPUT_QUALITY_ATTEMPTS
+    return 1
+
+
+def _validation_event_rows(
+    issues: list[OutputIssue],
+    *,
+    stage_run_id: str,
+    llm_call_id: str,
+    stage: str,
+    variant: str | None,
+    output_attempt: int,
+    raw_hash: str,
+    accepted: bool = False,
+) -> list[dict[str, Any]]:
+    recorded = list(issues)
+    if not recorded and accepted:
+        recorded.append(
+            OutputIssue(
+                level=None,
+                status="accepted",
+                code="output_accepted",
+                message="Structured Output passed output validation.",
+            )
+        )
+    if accepted and any(issue.status == "warning" for issue in recorded):
+        recorded.append(
+            OutputIssue(
+                level=None,
+                status="accepted",
+                code="output_accepted_with_warning",
+                message="Structured Output was accepted with Level 3 warning(s).",
+            )
+        )
+    return [
+        {
+            "stage_run_id": stage_run_id,
+            "llm_call_id": llm_call_id,
+            "stage": stage,
+            "variant": variant,
+            "output_attempt": output_attempt,
+            "raw_output_sha256": raw_hash,
+            "rules_version": RULES_VERSION,
+            "level": issue.level,
+            "status": issue.status,
+            "code": issue.code,
+            "message": issue.message,
+            "json_pointer": issue.json_pointer,
+            "location_kind": issue.location_kind,
+            "raw_offset_chars": issue.raw_offset_chars,
+            "raw_offset_bytes": issue.raw_offset_bytes,
+            "raw_escape": issue.raw_escape,
+            "decoded_offset": issue.decoded_offset,
+            "codepoint": issue.codepoint,
+            "candidate_command": issue.candidate_command,
+            "details": {},
+        }
+        for issue in recorded
+    ]
+
+
+def _validation_summary(issues: list[OutputIssue]) -> str:
+    return "; ".join(
+        f"{issue.code} at {issue.json_pointer or '<root>'}"
+        + (
+            f" offset {issue.decoded_offset}"
+            if issue.decoded_offset is not None
+            else ""
+        )
+        for issue in issues
+    )
+
+
+def _quality_rejections(issues: list[OutputIssue]) -> list[OutputIssue]:
+    return [
+        issue
+        for issue in issues
+        if issue.level in {1, 2} or issue.status == "rejected"
+    ]
+
+
+def _stage2_dependency_error(
+    config: AppConfig, exam_id: str, stage: str, variant: str | None
+) -> str | None:
+    requires_answer = stage == "stage5b" or (
+        stage == "stage5a" and variant == "M1"
+    )
+    if stage != "stage3" and not requires_answer:
+        return None
+    if config.pipeline_mode == "direct":
+        return None
+
+    stage2_runs = [
+        item
+        for item in db.stage_runs(config.database_path, exam_id)
+        if item["stage"] == "stage2"
+    ]
+    latest = stage2_runs[-1] if stage2_runs else None
+    if latest is None:
+        if requires_answer:
+            return f"Stage 2 must complete with an independent answer before {stage}"
+        return None
+    if latest["status"] != "completed":
+        if stage == "stage3":
+            rejected_quality_event = any(
+                event["level"] in {1, 2} and event["status"] == "rejected"
+                for event in db.output_validation_events(
+                    config.database_path, latest["id"]
+                )
+            )
+            if not rejected_quality_event:
+                return None
+        return (
+            f"latest Stage 2 run is {latest['status']}; {stage} cannot consume "
+            "an unvalidated independent answer"
+        )
+
+    output = latest["output"]
+    answer_present = isinstance(output, dict) and output.get("answer_present") is True
+    if not answer_present:
+        if requires_answer:
+            return f"latest Stage 2 run did not produce an independent answer for {stage}"
+        return None
+
+    question = db.get_material(config.database_path, exam_id, "question")
+    assert question is not None
+    try:
+        db.get_current_independent_answer(
+            config.database_path, exam_id, question.id
+        )
+    except KeyError:
+        return (
+            f"latest Stage 2 run has no validated independent answer for {stage}"
+        )
+    return None
+
+
+def run_stage(
+    config: AppConfig,
+    exam_id: str,
+    stage: str,
+    variant: str | None = None,
+    client_factory: ClientFactory = create_client,
+) -> dict[str, Any]:
+    stage_name = normalize_stage(stage)
+    db.initialize(config.database_path, config.pipeline_mode)
+    if config.pipeline_mode == "direct" and (
+        stage_name in {"stage2", "stage5b"}
+        or (stage_name == "stage5a" and variant == "M1")
+    ):
+        raise StageInputError(f"{stage_name} is unavailable in direct mode")
+    if stage_name == "stage6":
+        if variant is not None:
+            raise StageInputError("stage6 does not accept a variant")
+        run_id = db.create_stage_run(
+            config.database_path, exam_id, stage_name, None, []
+        )
+        report = build_report(
+            str(config.database_path), exam_id, mode=config.pipeline_mode
+        )
+        report["mode"] = config.pipeline_mode
+        db.finish_stage_run(
+            config.database_path, run_id, "completed", output=report
+        )
+        return {"stage_run_id": run_id, "output": report}
+
+    actual_variant = (variant or "M0") if stage_name == "stage5a" else None
+    run_id = db.create_stage_run(
+        config.database_path, exam_id, stage_name, actual_variant, []
+    )
+    started = time.perf_counter()
+    dependency_error = _stage2_dependency_error(
+        config, exam_id, stage_name, actual_variant
+    )
+    if dependency_error is not None:
+        db.finish_stage_run(
+            config.database_path,
+            run_id,
+            "blocked",
+            error=dependency_error,
+            duration_ms=0,
+        )
+        raise StageInputError(dependency_error)
+    if stage_name == "stage5a":
+        builder = stage5a.build
+        stage_settings_name = "stage5a"
+        try:
+            system, user, schema, materials = builder(
+                str(config.database_path), exam_id, actual_variant
+            )
+        except StageInputError as exc:
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=str(exc),
+                duration_ms=0,
+            )
+            raise
+    else:
+        if variant is not None:
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=f"{stage_name} does not accept a variant",
+                duration_ms=0,
+            )
+            raise StageInputError(f"{stage_name} does not accept a variant")
+        stage_settings_name = stage_name
+        try:
+            system, user, schema, materials = BUILDERS[stage_name](
+                str(config.database_path), exam_id
+            )
+        except StageInputError as exc:
+            if stage_name == "stage2":
+                available_material_ids = db.latest_material_ids(
+                    config.database_path, exam_id
+                )
+                db.set_stage_inputs(
+                    config.database_path,
+                    run_id,
+                    [
+                        available_material_ids[role]
+                        for role in ("question", "scope")
+                        if role in available_material_ids
+                    ],
+                )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=str(exc),
+                duration_ms=0,
+            )
+            raise
+    db.set_stage_inputs(
+        config.database_path, run_id, [material.id for material in materials]
+    )
+    try:
+        db.link_stage_run_warnings(
+            config.database_path,
+            run_id,
+            [material.id for material in materials],
+        )
+    except AuditPersistenceError as exc:
+        error = "failed to persist validation-warning input links"
+        db.finish_stage_run(
+            config.database_path,
+            run_id,
+            "failed",
+            error=error,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
+        raise StageOutputError(error) from exc
+    expected_question_count: int | None = None
+    if stage_name in {"stage5a", "stage5b"}:
+        question = materials[0]
+        stage1_runs = [
+            item
+            for item in db.stage_runs(config.database_path, exam_id)
+            if item["stage"] == "stage1"
+        ]
+        latest_stage1 = stage1_runs[-1] if stage1_runs else None
+        try:
+            if (
+                latest_stage1 is None
+                or latest_stage1["status"] != "completed"
+                or latest_stage1["input_material_ids"] != [question.id]
+            ):
+                raise StageInputError(
+                    "Stage 1 must be completed for the current question before "
+                    f"{stage_name}"
+                )
+            stage1_output = latest_stage1["output"]
+            count = (
+                stage1_output.get("question_count")
+                if isinstance(stage1_output, dict)
+                else None
+            )
+            if type(count) is not int:
+                raise StageInputError(
+                    "Stage 1 result for the current question has no valid question_count"
+                )
+            expected_question_count = count
+            if stage_name == "stage5a":
+                system += (
+                    f"\nThe completed Stage 1 result counted {count} subquestions. "
+                    f"Return exactly {count} subquestion judgments, numbered 1 through {count}."
+                )
+            elif stage_name == "stage5b":
+                system += (
+                    f"\nThe completed Stage 1 result counted {count} subquestions. "
+                    f"Return exactly {count} subquestion judgments, numbered 1 through {count}."
+                )
+        except StageInputError as exc:
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=str(exc),
+                duration_ms=0,
+            )
+            raise
+    system = build_system_prompt(stage_name, system)
+    settings = config.stages[stage_settings_name]
+    request = LLMRequest(
+        stage=stage_name,
+        model=settings.model,
+        system=system,
+        user=user,
+        schema=schema,
+        structured_output=settings.structured_output,
+        reasoning=settings.reasoning,
+        max_input_tokens=settings.max_input_tokens,
+        max_output_tokens=settings.max_output_tokens,
+        temperature=settings.temperature,
+    )
+    try:
+        client = client_factory(config, settings)
+    except ValueError as exc:
+        db.finish_stage_run(
+            config.database_path,
+            run_id,
+            "blocked",
+            error=str(exc),
+            duration_ms=0,
+        )
+        raise
+
+    if settings.provider == "openai":
+        try:
+            exam = db.get_exam(config.database_path, exam_id)
+            if not exam["cloud_allowed"]:
+                raise BudgetError(
+                    "Cloud use is not explicitly permitted for this exam"
+                )
+        except (BudgetError, KeyError) as exc:
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "blocked",
+                error=str(exc),
+                duration_ms=0,
+            )
+            raise
+    try:
+        client.validate_credentials()
+    except ValueError as exc:
+        db.finish_stage_run(
+            config.database_path,
+            run_id,
+            "blocked",
+            error=str(exc),
+            duration_ms=0,
+        )
+        raise
+
+    expected_subquestion_numbers = (
+        list(range(1, expected_question_count + 1))
+        if expected_question_count is not None
+        else []
+    )
+    max_output_attempts = _output_attempt_limit(stage_name)
+    previous_alignment_error: str | None = None
+    previous_quality_error: str | None = None
+
+    for output_attempt in range(1, max_output_attempts + 1):
+        current_request = request
+        retry_instructions: list[str] = []
+        if previous_alignment_error is not None:
+            retry_instructions.append(
+                "Previous Stage 5 output failed subquestion alignment. "
+                + f"Expected subquestion numbers: {expected_subquestion_numbers}. "
+                + f"Previous mismatch: {previous_alignment_error}. "
+                + "Regenerate the complete output with each expected number "
+                "appearing exactly once."
+            )
+        if previous_quality_error is not None:
+            retry_instructions.append(
+                "Previous structured output failed an output-integrity check: "
+                f"{previous_quality_error}. Regenerate the complete JSON output "
+                "from the same inputs. Do not copy the previous output or change "
+                "a mathematical conclusion to repair its formatting."
+            )
+        if retry_instructions:
+            current_request = replace(
+                request,
+                system=(
+                    request.system
+                    + "\n\n"
+                    + "\n\n".join(retry_instructions)
+                ),
+            )
+        request_json = client.request_json(current_request)
+        try:
+            if _input_token_upper_bound(request_json) > settings.max_input_tokens:
+                raise BudgetError(
+                    "conservative input token bound exceeds the configured model limit"
+                )
+            reserved_cost = (
+                _cost_reservation(request_json, settings, config)
+                if settings.provider == "openai"
+                else None
+            )
+        except BudgetError as exc:
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "blocked",
+                error=str(exc),
+                duration_ms=0,
+            )
+            raise
+
+        result: LLMResult | None = None
+        for provider_attempt in range(1, MAX_PROVIDER_ATTEMPTS + 1):
+            try:
+                call_id = db.reserve_llm_call(
+                    config.database_path,
+                    run_id,
+                    settings.provider,
+                    settings.model,
+                    settings.reasoning,
+                    request_json,
+                    reserved_cost,
+                    config.max_cloud_calls,
+                    config.max_cloud_cost_usd,
+                )
+            except RuntimeError as exc:
+                db.finish_stage_run(
+                    config.database_path,
+                    run_id,
+                    "blocked",
+                    error=str(exc),
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
+                raise BudgetError(str(exc)) from exc
+
+            attempt_started = time.perf_counter()
+
+            def save_response_body(
+                body: bytes, status: int | None, received_at: str
+            ) -> None:
+                db.save_provider_response_body(
+                    config.database_path,
+                    call_id,
+                    output_attempt,
+                    provider_attempt,
+                    settings.provider,
+                    status,
+                    received_at,
+                    body,
+                )
+
+            attempt_request = replace(
+                current_request,
+                response_body_sink=save_response_body,
+            )
+            try:
+                result = client.complete(attempt_request, request_json)
+            except ProviderResponseStorageError as exc:
+                attempt_duration_ms = round(
+                    (time.perf_counter() - attempt_started) * 1000
+                )
+                storage_failure_status = (
+                    "usage_unknown" if settings.provider == "openai" else "failed"
+                )
+                db.finish_llm_call(
+                    config.database_path,
+                    call_id,
+                    storage_failure_status,
+                    None,
+                    None,
+                    None,
+                    None,
+                    attempt_duration_ms,
+                    f"raw provider response storage failed: {exc}",
+                )
+                message = "raw provider response could not be stored; output rejected"
+                db.finish_stage_run(
+                    config.database_path,
+                    run_id,
+                    "failed",
+                    error=message,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
+                raise StageOutputError(message) from exc
+            except ProviderError as exc:
+                attempt_duration_ms = round(
+                    (time.perf_counter() - attempt_started) * 1000
+                )
+                if exc.response_body is not None:
+                    try:
+                        if exc.response_received_at is None:
+                            raise ProviderResponseStorageError(
+                                "provider error included raw body without receive time"
+                            )
+                        db.save_provider_response_body(
+                            config.database_path,
+                            call_id,
+                            output_attempt,
+                            provider_attempt,
+                            settings.provider,
+                            exc.http_status,
+                            exc.response_received_at,
+                            exc.response_body,
+                        )
+                    except ProviderResponseStorageError as storage_exc:
+                        storage_failure_status = (
+                            "usage_unknown"
+                            if settings.provider == "openai"
+                            else "failed"
+                        )
+                        db.finish_llm_call(
+                            config.database_path,
+                            call_id,
+                            storage_failure_status,
+                            exc.response_json,
+                            None,
+                            None,
+                            None,
+                            attempt_duration_ms,
+                            f"raw provider response storage failed: {storage_exc}",
+                        )
+                        message = (
+                            "raw provider response could not be stored; "
+                            "output rejected"
+                        )
+                        db.finish_stage_run(
+                            config.database_path,
+                            run_id,
+                            "failed",
+                            error=message,
+                            duration_ms=round(
+                                (time.perf_counter() - started) * 1000
+                            ),
+                        )
+                        raise StageOutputError(message) from storage_exc
+                retrying = (
+                    provider_attempt < MAX_PROVIDER_ATTEMPTS
+                    and _is_retryable_provider_error(exc)
+                )
+                retry_delay = (
+                    _retry_delay_seconds(exc, provider_attempt) if retrying else None
+                )
+                call_error = str(exc)
+                if retry_delay is not None:
+                    call_error += f"; retry scheduled after {retry_delay:g}s"
+                db.finish_llm_call(
+                    config.database_path,
+                    call_id,
+                    "failed",
+                    exc.response_json,
+                    None,
+                    None,
+                    None,
+                    attempt_duration_ms,
+                    call_error,
+                )
+                if retry_delay is not None:
+                    _wait_for_retry(retry_delay)
+                    continue
+
+                duration_ms = round((time.perf_counter() - started) * 1000)
+                db.finish_stage_run(
+                    config.database_path,
+                    run_id,
+                    "failed",
+                    error=str(exc),
+                    duration_ms=duration_ms,
+                )
+                raise
+            break
+
+        if result is None:
+            raise RuntimeError("LLM retry loop exited without a result")
+
+        if result.response_body is None or result.response_received_at is None:
+            missing_body_error = ProviderResponseStorageError(
+                "provider did not return the received raw response body metadata"
+            )
+            storage_failure_status = (
+                "usage_unknown" if settings.provider == "openai" else "failed"
+            )
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                storage_failure_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                None,
+                result.duration_ms,
+                str(missing_body_error),
+            )
+            message = "raw provider response is unavailable; output rejected"
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=message,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(message) from missing_body_error
+        try:
+            db.save_provider_response_body(
+                config.database_path,
+                call_id,
+                output_attempt,
+                provider_attempt,
+                settings.provider,
+                result.http_status,
+                result.response_received_at,
+                result.response_body,
+            )
+        except ProviderResponseStorageError as exc:
+            actual_cost = _actual_cost(result, settings)
+            storage_failure_status = (
+                "failed"
+                if actual_cost is not None or settings.provider != "openai"
+                else "usage_unknown"
+            )
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                storage_failure_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                actual_cost,
+                result.duration_ms,
+                f"raw provider response storage failed: {exc}",
+            )
+            message = "raw provider response could not be stored; output rejected"
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=message,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(message) from exc
+
+        actual_cost = _actual_cost(result, settings)
+        call_status = (
+            "usage_unknown"
+            if settings.provider == "openai" and actual_cost is None
+            else "completed"
+        )
+        raw_hash = raw_output_sha256(result.text)
+
+        def persist_validation_events(
+            issues: list[OutputIssue], accepted: bool = False
+        ) -> None:
+            records = _validation_event_rows(
+                issues,
+                stage_run_id=run_id,
+                llm_call_id=call_id,
+                stage=stage_name,
+                variant=actual_variant,
+                output_attempt=output_attempt,
+                raw_hash=raw_hash,
+                accepted=accepted,
+            )
+            try:
+                db.add_output_validation_events(config.database_path, records)
+            except AuditPersistenceError as exc:
+                failure_status = (
+                    "failed"
+                    if actual_cost is not None or settings.provider != "openai"
+                    else "usage_unknown"
+                )
+                db.finish_llm_call(
+                    config.database_path,
+                    call_id,
+                    failure_status,
+                    result.response_json,
+                    result.input_tokens,
+                    result.output_tokens,
+                    actual_cost,
+                    result.duration_ms,
+                    f"output validation audit persistence failed: {exc}",
+                )
+                message = (
+                    "output validation could not be audited; Stage output rejected"
+                )
+                db.finish_stage_run(
+                    config.database_path,
+                    run_id,
+                    "failed",
+                    error=message,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
+                raise StageOutputError(message) from exc
+
+        if result.finish_reason in {"length", "max_output_tokens"}:
+            message = (
+                f"{settings.provider} reached its output token limit before completing "
+                "the response"
+            )
+            persist_validation_events(
+                [
+                    OutputIssue(
+                        level=None,
+                        status="rejected",
+                        code="output_token_limit",
+                        message=message,
+                    )
+                ]
+            )
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                call_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                actual_cost,
+                result.duration_ms,
+                message,
+            )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=message,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(message)
+
+        raw_strings = scan_raw_json_strings(result.text)
+        try:
+            raw_output = json.loads(result.text)
+        except json.JSONDecodeError as exc:
+            parse_issue = OutputIssue(
+                level=None,
+                status="rejected",
+                code="invalid_structured_output_json",
+                message=f"{stage_name} returned invalid JSON output: {exc}",
+                raw_offset_chars=exc.pos,
+                raw_offset_bytes=len(result.text[: exc.pos].encode("utf-8")),
+            )
+            persist_validation_events([parse_issue])
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                call_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                actual_cost,
+                result.duration_ms,
+                str(exc),
+            )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=str(exc),
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(
+                f"{stage_name} returned invalid JSON output: {exc}"
+            ) from exc
+
+        output_issues = inspect_decoded_output(
+            stage_name, raw_strings, raw_output
+        )
+        unmapped_issue = next(
+            (
+                issue
+                for issue in output_issues
+                if issue.code == "raw_json_string_mapping_failed"
+            ),
+            None,
+        )
+        if unmapped_issue is not None:
+            persist_validation_events([unmapped_issue])
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                call_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                actual_cost,
+                result.duration_ms,
+                unmapped_issue.message,
+            )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=unmapped_issue.message,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(unmapped_issue.message)
+
+        quality_rejections = _quality_rejections(output_issues)
+        if quality_rejections:
+            persist_validation_events(output_issues)
+            rejection_summary = _validation_summary(quality_rejections)
+            rejected_call_status = (
+                "failed" if actual_cost is not None else call_status
+            )
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                rejected_call_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                actual_cost,
+                result.duration_ms,
+                rejection_summary,
+            )
+            previous_quality_error = rejection_summary
+            if output_attempt < max_output_attempts:
+                continue
+            message = (
+                f"{rejection_summary}; failed after {output_attempt} output attempts"
+            )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=message,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(message)
+
+        alignment_error = _stage5_alignment_error(
+            stage_name,
+            raw_output,
+            expected_subquestion_numbers,
+        )
+        if alignment_error is not None:
+            alignment_issue = OutputIssue(
+                level=None,
+                status="rejected",
+                code="subquestion_alignment",
+                message=alignment_error,
+            )
+            persist_validation_events([*output_issues, alignment_issue])
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                "failed" if actual_cost is not None else call_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                actual_cost,
+                result.duration_ms,
+                alignment_error,
+            )
+            previous_alignment_error = alignment_error
+            if output_attempt < max_output_attempts:
+                continue
+            message = (
+                f"{alignment_error}; failed after {output_attempt} output attempts"
+            )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=message,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(message)
+
+        try:
+            output = validate_output(
+                stage_name,
+                raw_output,
+                expected_question_count=expected_question_count,
+            )
+        except StageOutputError as exc:
+            contract_issue = OutputIssue(
+                level=None,
+                status="rejected",
+                code="schema_contract",
+                message=str(exc),
+            )
+            persist_validation_events([*output_issues, contract_issue])
+            db.finish_llm_call(
+                config.database_path,
+                call_id,
+                call_status,
+                result.response_json,
+                result.input_tokens,
+                result.output_tokens,
+                actual_cost,
+                result.duration_ms,
+                str(exc),
+            )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=str(exc),
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            raise StageOutputError(
+                f"{stage_name} returned invalid JSON output: {exc}"
+            ) from exc
+
+        persist_validation_events(output_issues, accepted=True)
+        db.finish_llm_call(
+            config.database_path,
+            call_id,
+            call_status,
+            result.response_json,
+            result.input_tokens,
+            result.output_tokens,
+            actual_cost,
+            result.duration_ms,
+        )
+        db.finish_stage_run(
+            config.database_path,
+            run_id,
+            "completed",
+            output=output,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
+        if stage_name == "stage2" and output["answer_present"]:
+            db.add_material(
+                config.database_path,
+                exam_id,
+                "independent_answer",
+                f"independent_answer_{run_id}.txt",
+                "text/plain; charset=utf-8",
+                output["answer_text"].encode("utf-8"),
+                source_stage_run_id=run_id,
+            )
+        return {"stage_run_id": run_id, "output": output}
+
+    raise RuntimeError("Stage output retry loop exited without a result")
+
+
+def compare_m0_m1(
+    config: AppConfig,
+    exam_id: str,
+    client_factory: ClientFactory = create_client,
+) -> dict[str, Any]:
+    if config.pipeline_mode == "direct":
+        raise StageInputError("compare-m0-m1 is unavailable in direct mode")
+    existing_run_ids = {
+        run["id"] for run in db.stage_runs(config.database_path, exam_id)
+    }
+    baseline: dict[str, Any] | None = None
+    with_context: dict[str, Any] | None = None
+    try:
+        baseline = run_stage(config, exam_id, "stage5a", "M0", client_factory)
+        with_context = run_stage(config, exam_id, "stage5a", "M1", client_factory)
+        return {"M0": baseline["output"], "M1": with_context["output"]}
+    finally:
+        new_runs = [
+            run
+            for run in db.stage_runs(config.database_path, exam_id)
+            if run["id"] not in existing_run_ids and run["stage"] == "stage5a"
+        ]
+        m0_run_id = (
+            baseline["stage_run_id"]
+            if baseline is not None
+            else next(
+                (run["id"] for run in reversed(new_runs) if run["variant"] == "M0"),
+                None,
+            )
+        )
+        m1_run_id = (
+            with_context["stage_run_id"]
+            if with_context is not None
+            else next(
+                (run["id"] for run in reversed(new_runs) if run["variant"] == "M1"),
+                None,
+            )
+        )
+        run_by_id = {run["id"]: run for run in new_runs}
+        completed_pair = (
+            m0_run_id is not None
+            and m1_run_id is not None
+            and run_by_id[m0_run_id]["status"] == "completed"
+            and run_by_id[m1_run_id]["status"] == "completed"
+        )
+        warning_event_ids: set[str] = set()
+        for comparison_run_id in (m0_run_id, m1_run_id):
+            if comparison_run_id is not None:
+                warning_event_ids.update(
+                    db.stage_run_warning_event_ids(
+                        config.database_path, comparison_run_id
+                    )
+                )
+        pair_status = (
+            "eligible_with_warning"
+            if completed_pair and warning_event_ids
+            else "eligible"
+            if completed_pair
+            else "incomplete"
+        )
+        if m0_run_id is not None or m1_run_id is not None:
+            db.add_m0_m1_comparison_event(
+                config.database_path,
+                exam_id,
+                m0_run_id,
+                m1_run_id,
+                pair_status,
+                sorted(warning_event_ids),
+            )

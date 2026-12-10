@@ -1,0 +1,9 @@
+case_id,question_validity_label,answer_correctness_label,expert_review_status
+C0,valid,correct,expert_confirmed
+C2b,valid,incorrect,expert_confirmed
+C3a,valid,correct,expert_confirmed
+C3b,invalid,correct,expert_confirmed
+C4,valid,correct,expert_confirmed
+C5,valid,incorrect,expert_confirmed
+C6a,invalid,correct,expert_confirmed
+C7a,valid,correct,expert_confirmed

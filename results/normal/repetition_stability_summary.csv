@@ -1,0 +1,15 @@
+﻿model,stage,variant,target,problem_subquestion_units,stable_all_ten,varied_nonmissing_judgment,incomplete_any_missing,all_ten_same_percent,units_with_any_false_positive,units_with_any_uncertain,units_with_any_missing
+GPT-6 Luna,Stage 3,,,24,22,1,1,91.66666666666667,0,1,1
+GPT-6 Luna,Stage 4,,,24,9,15,0,37.5,0,1,0
+GPT-6 Luna,Stage 5A,M0,question_validity,60,60,0,0,100.0,0,0,0
+GPT-6 Luna,Stage 5A,M0,target_answer_correctness,60,60,0,0,100.0,0,0,0
+GPT-6 Luna,Stage 5A,M1,question_validity,60,58,0,2,96.66666666666667,0,0,2
+GPT-6 Luna,Stage 5A,M1,target_answer_correctness,60,58,0,2,96.66666666666667,0,0,2
+GPT-6 Luna,Stage 5B,,,60,48,10,2,80.0,0,0,2
+Qwen3.8:27B,Stage 3,,,24,24,0,0,100.0,0,0,0
+Qwen3.8:27B,Stage 4,,,24,23,1,0,95.83333333333333,0,0,0
+Qwen3.8:27B,Stage 5A,M0,question_validity,60,60,0,0,100.0,0,0,0
+Qwen3.8:27B,Stage 5A,M0,target_answer_correctness,60,60,0,0,100.0,0,0,0
+Qwen3.8:27B,Stage 5A,M1,question_validity,60,56,0,4,93.33333333333333,0,0,4
+Qwen3.8:27B,Stage 5A,M1,target_answer_correctness,60,56,0,4,93.33333333333333,0,0,4
+Qwen3.8:27B,Stage 5B,,,60,52,6,2,86.66666666666667,0,0,2

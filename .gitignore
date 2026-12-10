@@ -1,0 +1,42 @@
+# Python-generated files
+__pycache__/
+.pytest_cache/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments and local configuration
+.venv/
+config.toml
+config.local.toml
+config.direct.toml
+config.*.local.toml
+
+# Credentials and local databases
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db*
+*.key
+*.pem
+credentials.json
+secrets/
+
+# Private or unpublished experiment inputs and outputs
+test_data/
+experiments/
+private_data/
+exam_data/
+exam_materials/
+unreleased_data/
+data/**
+!data/public/
+!data/public/**
+results/**
+!results/normal/
+!results/normal/**
+!results/mutation/
+!results/mutation/**

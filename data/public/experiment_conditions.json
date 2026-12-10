@@ -1,0 +1,65 @@
+{
+  "source": {
+    "software_version": "2.0.3",
+    "release_commit": "52ef19f3482ff284ebcd5bdcfd900766ac80b8c8",
+    "source_archive_sha256": "9bc2838fada39494c3758b9b07d1f9f911c215b5c73551663b7f5af1917b2933"
+  },
+  "shared_settings": {
+    "mode": "standard",
+    "timeout_seconds": 600,
+    "structured_output": "JSON Schema",
+    "stage1_temperature": 0,
+    "other_generation_stage_temperature": 1,
+    "qwen_model": "qwen3.8:27b",
+    "qwen_reasoning": "on",
+    "qwen_model_digest": "aaee06c39dcf2437cde036998d960e1fc1494b8191be7cc9657d01e509097813",
+    "qwen_ollama_version": "0.40.2",
+    "luna_model": "gpt-6-luna",
+    "luna_reasoning": "high",
+    "luna_temperature_request_behavior": "configured values are recorded; temperature is omitted from the API request",
+    "luna_backend_revision_digest": "not exposed by the provider"
+  },
+  "normal_experiment": {
+    "experiment_id": "EXAMCHECKER-v2.0.3-R7R8-24-repeated-10-20261204",
+    "questions": 24,
+    "subquestions": 60,
+    "replications_per_model": 10,
+    "stage_token_limits": {
+      "stage1": {"max_input_tokens": 16384, "max_output_tokens": 2048},
+      "stage2": {"max_input_tokens": 24576, "max_output_tokens": 32768},
+      "stage3": {"max_input_tokens": 16384, "max_output_tokens": 12288},
+      "stage4": {"max_input_tokens": 16384, "max_output_tokens": 16384},
+      "stage5a_m0_m1": {"max_input_tokens": 16384, "max_output_tokens": 16384},
+      "stage5b": {"max_input_tokens": 16384, "max_output_tokens": 32768}
+    },
+    "luna_budget_per_run": {
+      "max_calls": 200,
+      "max_reserved_cost_usd": 2.0,
+      "input_price_per_million_tokens_usd": 0.1,
+      "output_price_per_million_tokens_usd": 0.5
+    }
+  },
+  "mutation_experiment": {
+    "experiment_id": "EXAMCHECKER-v2.0.3-Mutation-Repeated-10-20261206",
+    "cases": 8,
+    "problem_level_case_runs": 160,
+    "replications_per_case_model": 10,
+    "stage_token_limits": {
+      "stage1": {"max_input_tokens": 16384, "max_output_tokens": 2048},
+      "stage2": {"max_input_tokens": 24576, "max_output_tokens": 32768},
+      "stage3": {"max_input_tokens": 32768, "max_output_tokens": 12288},
+      "stage4": {"max_input_tokens": 16384, "max_output_tokens": 16384},
+      "stage5a_m0_m1": {"max_input_tokens": 32768, "max_output_tokens": 16384},
+      "stage5b": {"max_input_tokens": 24576, "max_output_tokens": 32768}
+    },
+    "luna_budget_per_case_run": {
+      "max_calls": 8,
+      "max_reserved_cost_usd": 0.125,
+      "aggregate_max_calls": 640,
+      "aggregate_max_reserved_cost_usd": 10.0,
+      "input_price_per_million_tokens_usd": 0.1,
+      "output_price_per_million_tokens_usd": 0.5
+    }
+  },
+  "reproducibility_limit": "Provider model aliases and backend revisions can change. Fresh LLM output is not guaranteed to match the saved records."
+}

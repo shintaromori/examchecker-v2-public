@@ -1,0 +1,9 @@
+﻿model,variant,target,planned_opportunities,correct_judgments,incorrect_judgments_false_positives,uncertain_judgments,missing_or_failed,determinate_judgments,conditional_accuracy_percent,false_positive_rate_percent,output_availability_rate_percent,determinate_judgment_rate_percent,unconditional_correct_judgment_rate_percent
+GPT-6 Luna,M0,question_validity,600,600,0,0,0,600,100.0,0.0,100.0,100.0,100.0
+GPT-6 Luna,M0,target_answer_correctness,600,600,0,0,0,600,100.0,0.0,100.0,100.0,100.0
+GPT-6 Luna,M1,question_validity,600,598,0,0,2,598,100.0,0.0,99.66666666666667,99.66666666666667,99.66666666666667
+GPT-6 Luna,M1,target_answer_correctness,600,598,0,0,2,598,100.0,0.0,99.66666666666667,99.66666666666667,99.66666666666667
+Qwen3.8:27B,M0,question_validity,600,600,0,0,0,600,100.0,0.0,100.0,100.0,100.0
+Qwen3.8:27B,M0,target_answer_correctness,600,600,0,0,0,600,100.0,0.0,100.0,100.0,100.0
+Qwen3.8:27B,M1,question_validity,600,594,0,0,6,594,100.0,0.0,99.0,99.0,99.0
+Qwen3.8:27B,M1,target_answer_correctness,600,594,0,0,6,594,100.0,0.0,99.0,99.0,99.0

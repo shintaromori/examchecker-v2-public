@@ -1,0 +1,19 @@
+﻿stage,model,variant,target,judgment,count,planned_denominator,percent,label_is_expert_gold_correctness
+Stage 5A,GPT-6 Luna,M0,question_validity,valid,600,600,100.0,True
+Stage 5A,GPT-6 Luna,M0,target_answer_correctness,correct,600,600,100.0,True
+Stage 5A,GPT-6 Luna,M1,question_validity,valid,598,600,99.66666666666667,True
+Stage 5A,GPT-6 Luna,M1,question_validity,missing,2,600,0.3333333333333333,True
+Stage 5A,GPT-6 Luna,M1,target_answer_correctness,correct,598,600,99.66666666666667,True
+Stage 5A,GPT-6 Luna,M1,target_answer_correctness,missing,2,600,0.3333333333333333,True
+Stage 5A,Qwen3.8:27B,M0,question_validity,valid,600,600,100.0,True
+Stage 5A,Qwen3.8:27B,M0,target_answer_correctness,correct,600,600,100.0,True
+Stage 5A,Qwen3.8:27B,M1,question_validity,valid,594,600,99.0,True
+Stage 5A,Qwen3.8:27B,M1,question_validity,missing,6,600,1.0,True
+Stage 5A,Qwen3.8:27B,M1,target_answer_correctness,correct,594,600,99.0,True
+Stage 5A,Qwen3.8:27B,M1,target_answer_correctness,missing,6,600,1.0,True
+Stage 5B,GPT-6 Luna,,model_self_judgment_of_B,correct,585,600,97.5,False
+Stage 5B,GPT-6 Luna,,model_self_judgment_of_B,incorrect,13,600,2.1666666666666665,False
+Stage 5B,GPT-6 Luna,,model_self_judgment_of_B,missing,2,600,0.3333333333333333,False
+Stage 5B,Qwen3.8:27B,,model_self_judgment_of_B,correct,588,600,98.0,False
+Stage 5B,Qwen3.8:27B,,model_self_judgment_of_B,incorrect,8,600,1.3333333333333333,False
+Stage 5B,Qwen3.8:27B,,model_self_judgment_of_B,missing,4,600,0.6666666666666666,False

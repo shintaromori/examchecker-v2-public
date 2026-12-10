@@ -1,0 +1,81 @@
+[pipeline]
+mode = "standard"
+
+[database]
+path = "data/examchecker-v2.sqlite3"
+
+[providers]
+timeout_seconds = 180
+
+[providers.ollama]
+base_url = "http://127.0.0.1:11434"
+
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+# The CLI reads this variable or ~/.config/examchecker/openai.env (owner-only).
+
+[cloud_budget]
+max_calls = 0
+max_cost_usd = 0.0
+
+[stages.stage1]
+provider = "ollama"
+model = "qwen3.8:27b"
+reasoning = "on"
+temperature = 0
+max_input_tokens = 16384
+max_output_tokens = 2048
+structured_output = "json_schema"
+
+[stages.stage2]
+provider = "ollama"
+model = "qwen3.8:27b"
+reasoning = "on"
+temperature = 1
+max_input_tokens = 24576
+max_output_tokens = 32768
+structured_output = "json_schema"
+
+[stages.stage3]
+provider = "ollama"
+model = "qwen3.8:27b"
+reasoning = "on"
+temperature = 1
+max_input_tokens = 16384
+max_output_tokens = 12288
+structured_output = "json_schema"
+
+[stages.stage4]
+provider = "ollama"
+model = "qwen3.8:27b"
+reasoning = "on"
+temperature = 1
+max_input_tokens = 16384
+max_output_tokens = 16384
+structured_output = "json_schema"
+
+[stages.stage5a]
+provider = "ollama"
+model = "qwen3.8:27b"
+reasoning = "on"
+temperature = 1
+max_input_tokens = 16384
+max_output_tokens = 16384
+structured_output = "json_schema"
+
+[stages.stage5b]
+provider = "ollama"
+model = "qwen3.8:27b"
+reasoning = "on"
+temperature = 1
+max_input_tokens = 16384
+max_output_tokens = 32768
+structured_output = "json_schema"
+
+# For Cloud stages, explicitly set provider = "openai", choose a model and
+# supported reasoning/structured-output settings, then add current model prices:
+# input_price_per_million = 0.0
+# output_price_per_million = 0.0
+# Also set positive cloud_budget limits and record per-exam Cloud permission.
+# GPT-6 Luna temperature is omitted automatically and the adjustment is audited.

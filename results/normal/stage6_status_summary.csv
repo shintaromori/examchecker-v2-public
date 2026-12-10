@@ -1,0 +1,18 @@
+﻿model,status_dimension,status,count,planned_problem_runs,percent_of_planned
+Qwen3.8:27B,execution_status,partial,3,240,1.25
+Qwen3.8:27B,execution_status,success,237,240,98.75
+Qwen3.8:27B,completion_label,complete,228,240,95.0
+Qwen3.8:27B,completion_label,integrity_error,12,240,5.0
+Qwen3.8:27B,analysis_result_completeness,complete,225,240,93.75
+Qwen3.8:27B,analysis_result_completeness,incomplete,15,240,6.25
+Qwen3.8:27B,m0_m1_conditions_match,False,12,240,5.0
+Qwen3.8:27B,m0_m1_conditions_match,True,225,240,93.75
+Qwen3.8:27B,m0_m1_conditions_match,missing,3,240,1.25
+GPT-6 Luna,execution_status,failed,1,240,0.4166666666666667
+GPT-6 Luna,execution_status,success,239,240,99.58333333333333
+GPT-6 Luna,completion_label,complete,239,240,99.58333333333333
+GPT-6 Luna,completion_label,incomplete,1,240,0.4166666666666667
+GPT-6 Luna,analysis_result_completeness,complete,239,240,99.58333333333333
+GPT-6 Luna,analysis_result_completeness,incomplete,1,240,0.4166666666666667
+GPT-6 Luna,m0_m1_conditions_match,True,239,240,99.58333333333333
+GPT-6 Luna,m0_m1_conditions_match,missing,1,240,0.4166666666666667

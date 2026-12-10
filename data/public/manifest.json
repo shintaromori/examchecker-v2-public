@@ -1,0 +1,69 @@
+{
+  "manifest_version": 1,
+  "software": {
+    "name": "EXAMCHECKER",
+    "version": "2.0.3",
+    "release_commit": "52ef19f3482ff284ebcd5bdcfd900766ac80b8c8",
+    "source_archive_sha256": "9bc2838fada39494c3758b9b07d1f9f911c215b5c73551663b7f5af1917b2933"
+  },
+  "normal_experiment": {
+    "experiment_id": "EXAMCHECKER-v2.0.3-R7R8-24-repeated-10-20261204",
+    "years": [
+      2025,
+      2026
+    ],
+    "problem_count": 24,
+    "subquestion_count": 60,
+    "mode": "standard",
+    "models": {
+      "qwen": "qwen3.8:27b",
+      "gpt6_luna": "gpt-6-luna"
+    },
+    "repetitions_per_model": 10,
+    "canonical_source_manifest_sha256": "fef3df262a8e8bac2d9ff59a8afb6d4a093bda05720124cca90f39b9c5933b4c",
+    "gold_approval_record_sha256": "4e757855eac6d00b53337fc471d8d9338420252f729eeb1d7bdf3e26effc07d8",
+    "gold_approval_record_date": "2026-12-04",
+    "gold_review": {
+      "question_answer_scope": "expert_reviewed",
+      "answer_provenance": "ChatGPT-generated; mathematical correctness checked by Mori and Nogata",
+      "status": "approved for the normal-problem Gold dataset"
+    }
+  },
+  "mutation_experiment": {
+    "experiment_id": "EXAMCHECKER-v2.0.3-Mutation-Repeated-10-20261206",
+    "case_ids": [
+      "C0",
+      "C2b",
+      "C3a",
+      "C3b",
+      "C4",
+      "C5",
+      "C6a",
+      "C7a"
+    ],
+    "models": [
+      "qwen3.8:27b",
+      "gpt-6-luna"
+    ],
+    "repetitions_per_case_model": 10,
+    "problem_level_case_runs": 160,
+    "question_and_answer_label_status": "expert_confirmed",
+    "labels_file": "mutation_labels.csv",
+    "judgment_export": "../../results/mutation/m0_m1_subquestion_transitions.csv"
+  },
+  "expert_evaluation_limits": {
+    "stage2_independent_answer_B": "not_independently_expert_evaluated",
+    "stage3_and_stage4_decisions": "not_independently_expert_evaluated",
+    "stage5b_independent_answer_B_judgments": "not_independently_expert_evaluated"
+  },
+  "publication_scope": {
+    "question_text_included": false,
+    "target_answer_text_included": false,
+    "mutation_question_or_answer_text_included": false,
+    "sqlite_databases_included": false,
+    "raw_llm_requests_or_responses_included": false,
+    "free_text_model_rationales_included": false,
+    "public_question_references": "problem_references.csv",
+    "note": "This is a public-safe derivative manifest, not the original experiment manifest or raw record."
+  }
+}
