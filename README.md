@@ -9,8 +9,8 @@ This private staging repository and local release candidate contain the source
 fixed for the Paper 1 experiments: commit
 `52ef19f3482ff284ebcd5bdcfd900766ac80b8c8` (version `2.0.3`). It does not
 contain development code from v2.1.0. The private GitHub staging URL is
-<https://github.com/shintaromori/examchecker-v2-public>. Public release,
-and paper identifiers have not yet been approved. All rights are reserved;
+<https://github.com/shintaromori/examchecker-v2-public>. Public release and
+paper identifiers have not yet been approved. All rights are reserved;
 this repository grants no reuse license.
 
 > **Data and rights notice:** The public-safe exports are derived records, not
