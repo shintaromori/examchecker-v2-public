@@ -10,12 +10,15 @@ fixed for the Paper 1 experiments: commit
 `52ef19f3482ff284ebcd5bdcfd900766ac80b8c8` (version `2.0.3`). It does not
 contain development code from v2.1.0. The private GitHub staging URL is
 <https://github.com/shintaromori/examchecker-v2-public>. Public release,
-licensing, and paper identifiers have not yet been approved.
+and paper identifiers have not yet been approved. All rights are reserved;
+this repository grants no reuse license.
 
 > **Data and rights notice:** The public-safe exports are derived records, not
-> the original experiment databases or complete experiment records. Copyrighted
-> examination statements, answer files pending review, SQLite databases, raw
-> LLM requests/responses, and free-text model rationales are not included.
+> the original experiment databases or complete experiment records. Standalone
+> examination inputs, answer files pending review, SQLite databases, raw LLM
+> requests/responses, and free-text model rationales are not included. The
+> included Japanese paper quotes exam statements; the authors confirmed those
+> quotations for inclusion.
 > See [Data policy](docs/EXPERIMENT_DATA_POLICY.md) and
 > [Publication decisions](docs/PUBLICATION_CANDIDATES.md).
 
@@ -189,16 +192,19 @@ summary values without an LLM request:
 uv run --no-sync python scripts/verify_public_results.py
 ```
 
-This checks the per-run Stage 5A decisions against the saved normal and
-Mutation aggregate CSVs. It does not access or modify any source experiment
-database.
+This recomputes the reported Stage 5A summary values from the published
+per-run CSVs and checks them against the saved normal and Mutation aggregate
+CSVs. This is re-aggregation/verification of published results; it does not
+rerun the original LLM experiments or access or modify an experiment database.
 
-Saved-result verification and a new LLM experiment are different activities.
-For guidance on preparing inputs from the official PDFs, applying the saved
-generation settings, and understanding what cannot be exactly reproduced from
-the public files, see [Reproducibility](docs/REPRODUCIBILITY.md). LLM
-non-determinism, provider changes, and model aliases mean fresh runs are not
-expected to reproduce identical text or judgments.
+Re-running an LLM experiment is a separate activity requiring the original
+question/answer inputs and provider access. Those inputs are not included;
+users must obtain and prepare inputs they are permitted to use. The published
+CSVs alone cannot recreate the original LLM requests. For input preparation,
+saved generation settings, and reproducibility limits, see
+[Reproducibility](docs/REPRODUCIBILITY.md). LLM non-determinism, provider
+changes, and model aliases mean fresh runs are not expected to reproduce
+identical text or judgments.
 
 ## Public data layout
 
@@ -214,6 +220,9 @@ expected to reproduce identical text or judgments.
   per-run export.
 - `results/mutation/`: saved Stage 5A metrics and per-run M0/M1 categorical
   decisions; no question or answer text is present.
+- `papers/paper1/main_ja.pdf`: the latest 36-page Japanese research/technical
+  paper. The authors confirmed the quoted exam statements for inclusion. Its
+  LaTeX sources are not included.
 - `src/`, `tests/`, and `scripts/`: the v2.0.3 implementation and selected
   evaluation/analysis code.
 
@@ -222,13 +231,15 @@ expected to reproduce identical text or judgments.
 The university's official PDFs are linked, not redistributed. The repository
 does not include:
 
-- examination question TeX or PDFs;
+- standalone examination question TeX or university source PDFs;
 - target-answer files or Mutation input overlays pending content/rights review;
 - SQLite databases, provider request/response bodies, raw LLM outputs, or
   run logs;
 - free-text Stage 3/4 findings or free-text explanations that could reproduce
   exam content;
-- paper TeX/PDF files pending review for question reproductions; or
+- paper LaTeX source files;
+- the English paper PDF, which will be added after its arXiv publication and
+  then linked by its arXiv URL; or
 - credentials or other secrets.
 
 Some analysis scripts require raw experiment databases that are intentionally
@@ -240,16 +251,22 @@ before any public release.
 
 Paper 1 is titled **“Development and Empirical Evaluation of an LLM-Based
 Review Support System for University Mathematics Entrance Examinations.”**
-The English journal-submission version and the detailed Japanese technical
-version are listed as publication candidates; neither is included in this
-package pending the content/rights review described in
-[`docs/PUBLICATION_CANDIDATES.md`](docs/PUBLICATION_CANDIDATES.md). The
-v2.0.3 release notes are in [`docs/releases/`](docs/releases/).
+The latest 36-page Japanese technical version is included as
+[`papers/paper1/main_ja.pdf`](papers/paper1/main_ja.pdf); the authors confirmed
+the exam-question quotations in that paper for inclusion. No paper LaTeX
+sources are included. The English journal-submission PDF will be added after
+the arXiv publication, when its arXiv URL can be listed. The v2.0.3 release
+notes are in [`docs/releases/`](docs/releases/).
 
-No software or data license has been selected, so this repository does not
-include a `LICENSE` or `CITATION.cff`. A DOI or arXiv identifier has not been
-assigned. Do not infer a reuse license from repository visibility. The author
-must approve the license and complete citation metadata before publication.
+All rights are reserved by the respective copyright holders for the software,
+paper, and experiment data/results. Repository availability is for viewing and
+verifying research results only; no license to modify, redistribute, or
+commercially use these materials is granted. The Japanese paper PDF is not
+covered by a software license, and third-party works remain under their
+respective rights. No MIT or other permissive license is adopted.
+[`LICENSE`](LICENSE) records this rights notice.
+[`CITATION.cff`](CITATION.cff) provides the software citation metadata; DOI
+and arXiv identifiers are omitted until they are assigned.
 
 A provisional software reference, pending author approval, is:
 

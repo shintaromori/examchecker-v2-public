@@ -4,6 +4,12 @@ This document defines the boundary between the preserved research records and
 the derivative files prepared for possible public release. The research
 repository and its original files are not modified by this package.
 
+All rights in the software, paper, and experiment data/results are reserved by
+their respective copyright holders. Repository access is for viewing and
+verifying research results only; no license to modify, redistribute, or
+commercially use these materials is granted. Third-party works remain subject
+to their respective rights.
+
 ## Gold review status
 
 - The normal-problem Q, A, and SCOPE for the 24-question / 60-subquestion
@@ -35,7 +41,9 @@ review-state fields, is not copied or changed.
 | Gold target-answer files | No, publication candidate | Research-created answers are intended for release, but the individual files have not been cleared for problem-derived wording/formulas in this package. |
 | SQLite databases and raw LLM requests/responses | No | They contain question/answer inputs and may contain generated text derived from them. |
 | Free-text Stage 3/4 findings, error explanations, and raw logs | No | They can quote or paraphrase exam content and are not necessary for the published aggregate metrics. |
-| English and Japanese paper files | No, publication candidates | The papers may reproduce or translate protected material; see `PUBLICATION_CANDIDATES.md`. |
+| Japanese Paper 1 PDF | Yes, latest 36-page version | Authors confirmed the exam-question quotations for inclusion. Its LaTeX sources are excluded. |
+| English Paper 1 PDF | No, publication candidate | Add after arXiv publication and include the assigned arXiv URL. |
+| Paper LaTeX source files | No | The paper source files are not distributed. |
 | API keys, credentials, or private configuration | No | No credentials are included. |
 
 ## Derived exports are not original records

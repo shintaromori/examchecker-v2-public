@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: >-
+  If you use EXAMCHECKER, please cite it as below. All rights are reserved by
+  the respective copyright holders. Access is for viewing and verifying
+  research results only; no permission to modify, redistribute, or
+  commercially use the software, paper, or experiment data is granted. No
+  MIT or other permissive license is adopted.
+type: software
+title: EXAMCHECKER
+version: 2.0.3
+authors:
+  - family-names: Mori
+    given-names: Shintaro
+    orcid: "https://orcid.org/0000-0001-8279-0437"
+  - family-names: Nogata
+    given-names: Yuto
+    orcid: "https://orcid.org/0009-0004-3781-7839"
+  - family-names: Saito
+    given-names: Haruto
+repository-code: "https://github.com/shintaromori/examchecker-v2-public"

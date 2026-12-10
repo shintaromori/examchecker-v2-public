@@ -1,20 +1,20 @@
 # Publication candidates and author decisions
 
 This repository is a private staging copy at
-<https://github.com/shintaromori/examchecker-v2-public>. The following items
-are not cleared for public release and are intentionally not bundled. Complete
-the author decisions before changing visibility or making a public release.
+<https://github.com/shintaromori/examchecker-v2-public>. The Japanese paper
+PDF is included as described below. Other excluded items remain pending
+author/content decisions; this repository must remain private.
 
 ## Paper files
 
 | Candidate | Intended role | Current treatment |
 |---|---|---|
-| `main_en.pdf`, 39 pages; SHA-256 `7f456b61c0c9fcd33c1f3f5717c834fa0a87f720b09cfa8f82cb6de8be7ec457` | Journal submission / possible preprint | Not included. Confirm the submission/preprint policy and whether any exam statement, translation, or figure requires rights clearance. |
-| `main_ja.pdf`, 36 pages; SHA-256 `bd6f1fbf69b46318e28b65cc5203a54916d54517b2076376257d08cd163eda33` | Detailed research and technical supplement | Intended for inclusion, but not included yet. Review Appendix C onward and all examples, figures, and appendices for reproduced or translated exam content. |
+| `main_en.pdf`, 39 pages; SHA-256 `7f456b61c0c9fcd33c1f3f5717c834fa0a87f720b09cfa8f82cb6de8be7ec457` | Journal submission / possible preprint | Not included. Add after arXiv publication and list the assigned arXiv URL. |
+| `main_ja.pdf`, 36 pages; SHA-256 `43891cec5b173948b3c89b206f357ab093f55aefaed4885ef1ddd0bd89f963d1` | Detailed research and technical supplement | Included at `papers/paper1/main_ja.pdf`. Authors confirmed the paper's exam-question quotations for inclusion. No LaTeX sources are included. |
 
 The paper title is “Development and Empirical Evaluation of an LLM-Based
 Review Support System for University Mathematics Entrance Examinations.”
-Neither PDF/TeX nor their figures are copied into this repository.
+Only the Japanese PDF is included. Neither paper's LaTeX source is distributed.
 
 ## Dataset and experiment materials
 
@@ -37,22 +37,23 @@ Neither PDF/TeX nor their figures are copied into this repository.
 5. **Official source PDFs:** only official Hirosaki University URLs and
    identification metadata are included. No university PDF is redistributed.
 
-## Citation, license, and identifiers
+## Rights status, citation, and identifiers
 
 Author decisions still required:
 
-- Choose a software license. Decide separately whether and how the
-  result/data exports may be reused; code, data, and paper rights need not
-  share one license.
-- Confirm author order, English spellings, and any ORCID details for a
-  `CITATION.cff`.
-- Confirm whether this private staging repository should be the public release
-  repository and whether a versioned release/tag should be created.
+- No MIT or other permissive license is adopted. All rights in the software,
+  paper, and experiment data remain with their respective copyright holders;
+  no license for modification, redistribution, or commercial use is granted.
+- Review the provided author names and ORCIDs in `CITATION.cff`.
+- Keep this repository private; any separate public-release decision requires
+  further author instruction.
 - Add the DOI only after assignment. Add an arXiv identifier only after an
   approved submission and identifier assignment.
 - Confirm the final journal/preprint status and the version of the paper to
   cite.
 
-No `LICENSE` or `CITATION.cff` is created while these facts are unresolved.
-The private GitHub staging repository exists; no public release, arXiv
-submission, or journal submission has been performed.
+`LICENSE` and `CITATION.cff` state the all-rights-reserved, view-and-verify
+position. `CITATION.cff` includes the provided authors and repository URL; DOI
+and arXiv identifiers remain omitted until assigned. The GitHub repository
+remains private; no public release, arXiv submission, or journal submission
+has been performed.
