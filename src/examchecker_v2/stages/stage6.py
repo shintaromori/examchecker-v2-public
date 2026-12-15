@@ -15,12 +15,92 @@ REQUIRED_INPUT_ROLES = {
     "stage5b": {"question", "independent_answer"},
 }
 
+NEW_STAGE5_NAMES = ("5q", "5qa", "5qb", "5a", "5b")
 
-def build_report(path: str, exam_id: str, mode: str = "standard") -> dict:
+
+def _build_new_report(
+    exam_id: str,
+    pipeline_run_id: str,
+    mode: str,
+    runs: list[dict],
+) -> dict:
+    latest: dict[str, dict] = {}
+    for run in runs:
+        if run["stage"] != "stage6":
+            latest[run["stage"]] = run
+    stages = {
+        stage: [run]
+        for stage, run in sorted(latest.items())
+        if stage != "stage6"
+    }
+    required = {"stage1", "stage3", "stage4", "5q", "5qa", "5a"}
+    missing = sorted(
+        stage
+        for stage in required
+        if latest.get(stage, {}).get("status") != "completed"
+    )
+    b_stage_statuses = [latest.get(stage, {}).get("status") for stage in ("5qb", "5b")]
+    b_available = mode == "direct" or all(
+        status == "completed" for status in b_stage_statuses
+    )
+    question_reviews = {
+        stage: latest[stage]["output"]
+        for stage in ("5q", "5qa", "5qb")
+        if stage in latest and latest[stage]["status"] == "completed"
+    }
+    answer_reviews = {
+        stage: latest[stage]["output"]
+        for stage in ("5a", "5b")
+        if stage in latest and latest[stage]["status"] == "completed"
+    }
+    integrity_errors = [
+        f"{stage}: completed run has no output"
+        for stage, run in latest.items()
+        if stage in NEW_STAGE5_NAMES
+        and run["status"] == "completed"
+        and run["output"] is None
+    ]
+    completion = "integrity_error" if integrity_errors else "complete" if not missing else "incomplete"
+    execution_status = (
+        "failed"
+        if integrity_errors or missing
+        else "success"
+        if b_available
+        else "partial"
+    )
+    return {
+        "exam_id": exam_id,
+        "pipeline_run_id": pipeline_run_id,
+        "mode": mode,
+        "completion": completion,
+        "execution_status": execution_status,
+        "execution_status_reasons": (
+            []
+            if b_available
+            else ["B-dependent Stage 5 results are unavailable for this Pipeline Run."]
+        ),
+        "missing_required_stages": missing,
+        "integrity_errors": integrity_errors,
+        "question_reviews": question_reviews,
+        "answer_reviews": answer_reviews,
+        "stages": stages,
+    }
+
+
+def build_report(
+    path: str,
+    exam_id: str,
+    mode: str = "standard",
+    pipeline_run_id: str | None = None,
+) -> dict:
     if mode not in {"standard", "direct"}:
         raise ValueError(f"unsupported pipeline mode: {mode}")
 
-    runs = db.stage_runs(path, exam_id)
+    runs = db.stage_runs(path, exam_id, pipeline_run_id)
+    if pipeline_run_id is not None and any(
+        run["stage"] in NEW_STAGE5_NAMES for run in runs
+    ):
+        return _build_new_report(exam_id, pipeline_run_id, mode, runs)
     roles_by_material = db.material_roles(path, exam_id)
     current_material_ids = db.latest_material_ids(path, exam_id)
     current_question_id = current_material_ids.get("question")
@@ -257,6 +337,7 @@ def build_report(path: str, exam_id: str, mode: str = "standard") -> dict:
     )
     return {
         "exam_id": exam_id,
+        "pipeline_run_id": pipeline_run_id,
         "completion": completion,
         "execution_status": execution_status,
         "execution_status_reasons": execution_status_reasons,
@@ -612,6 +693,8 @@ def _same_target_inputs(m0: dict, m1: dict, roles_by_material: dict[str, str]) -
 
 
 def render_markdown(report: dict) -> str:
+    if "question_reviews" in report:
+        return _render_new_markdown(report)
     lines = [
         f"# EXAMCHECKER report: {report['exam_id']}",
         "",
@@ -728,6 +811,50 @@ def render_markdown(report: dict) -> str:
                     ]
                 )
             if run["error"]:
+                lines.extend([f"Error: {run['error']}", ""])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _render_new_markdown(report: dict) -> str:
+    lines = [
+        f"# EXAMCHECKER report: {report['exam_id']}",
+        "",
+        f"Pipeline Run: **{report.get('pipeline_run_id', 'unknown')}**",
+        "",
+        f"Mode: **{report.get('mode', 'standard')}**",
+        "",
+        f"Completion: **{report['completion']}**",
+        "",
+        f"Execution status: **{report['execution_status']}**",
+        "",
+    ]
+    if report["missing_required_stages"]:
+        lines.extend(
+            [
+                "Missing required stages: "
+                + ", ".join(report["missing_required_stages"]),
+                "",
+            ]
+        )
+    lines.extend(["## Stage 5 reviews", ""])
+    for label, reviews in (
+        ("Question validity", report["question_reviews"]),
+        ("Answer correctness", report["answer_reviews"]),
+    ):
+        lines.extend([f"### {label}", ""])
+        for stage, output in reviews.items():
+            lines.extend([f"#### {stage}", "", "```json", json_dumps(output), "```", ""])
+    for stage, runs in report["stages"].items():
+        for run in runs:
+            lines.extend(
+                [
+                    f"### {stage} status",
+                    "",
+                    f"Status: **{run['status']}**",
+                    "",
+                ]
+            )
+            if run.get("error"):
                 lines.extend([f"Error: {run['error']}", ""])
     return "\n".join(lines).rstrip() + "\n"
 

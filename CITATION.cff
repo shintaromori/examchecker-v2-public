@@ -7,7 +7,7 @@ message: >-
   MIT or other permissive license is adopted.
 type: software
 title: EXAMCHECKER
-version: 2.0.3
+version: 2.1.0
 authors:
   - family-names: Mori
     given-names: Shintaro

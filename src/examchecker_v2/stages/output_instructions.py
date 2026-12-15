@@ -10,6 +10,11 @@ STAGE_OUTPUT_INSTRUCTIONS = {
     "stage4": r"""If a finding contains mathematical notation, preserve that notation when encoding the JSON string. Do not replace, omit, or reinterpret a formula to satisfy JSON syntax.""",
     "stage5a": r"""Preserve the mathematical reasoning and notation you intend to report when encoding mathematical_reason as a JSON string. JSON escaping must not change a formula or LaTeX command. Do not change the judgment or mathematical conclusion to address a formatting issue.""",
     "stage5b": r"""Preserve the mathematical reasoning and notation you intend to report when encoding mathematical_reason as a JSON string. JSON escaping must not change a formula or LaTeX command. Do not change the judgment or mathematical conclusion to address a formatting issue.""",
+    "5q": r"""Preserve the mathematical reasoning and notation you intend to report when encoding mathematical_reason as a JSON string. JSON escaping must not change a formula or LaTeX command. Do not change the judgment or mathematical conclusion to address a formatting issue.""",
+    "5qa": r"""Preserve the mathematical reasoning and notation you intend to report when encoding mathematical_reason as a JSON string. JSON escaping must not change a formula or LaTeX command. Do not change the judgment or mathematical conclusion to address a formatting issue.""",
+    "5qb": r"""Preserve the mathematical reasoning and notation you intend to report when encoding mathematical_reason as a JSON string. JSON escaping must not change a formula or LaTeX command. Do not change the judgment or mathematical conclusion to address a formatting issue.""",
+    "5a": r"""Preserve the mathematical reasoning and notation you intend to report when encoding mathematical_reason as a JSON string. JSON escaping must not change a formula or LaTeX command. Do not change the judgment or mathematical conclusion to address a formatting issue.""",
+    "5b": r"""Preserve the mathematical reasoning and notation you intend to report when encoding mathematical_reason as a JSON string. JSON escaping must not change a formula or LaTeX command. Do not change the judgment or mathematical conclusion to address a formatting issue.""",
 }
 
 

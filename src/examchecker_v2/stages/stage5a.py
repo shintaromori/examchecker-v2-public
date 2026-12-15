@@ -21,7 +21,10 @@ SYSTEM = (
 
 
 def build(
-    path: str, exam_id: str, variant: str | None
+    path: str,
+    exam_id: str,
+    variant: str | None,
+    pipeline_run_id: str | None = None,
 ) -> tuple[str, str, dict, list[Material]]:
     selected_variant = variant or "M0"
     if selected_variant not in {"M0", "M1"}:
@@ -31,7 +34,9 @@ def build(
         target = get_material(path, exam_id, "target_answer")
         assert question is not None and target is not None
         independent = (
-            get_current_independent_answer(path, exam_id, question.id)
+            get_current_independent_answer(
+                path, exam_id, question.id, pipeline_run_id
+            )
             if selected_variant == "M1"
             else None
         )

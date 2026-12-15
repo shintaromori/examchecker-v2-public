@@ -1,17 +1,22 @@
-# EXAMCHECKER v2.0.3
+# EXAMCHECKER v2.1.0
 
 EXAMCHECKER is a research system that supports review of university mathematics
 entrance-examination questions and target answers using large language models
 (LLMs). It preserves registered inputs, records provider requests and outputs,
 validates structured responses, and aggregates stage results in SQLite.
 
-This private staging repository and local release candidate contain the source
-fixed for the Paper 1 experiments: commit
-`52ef19f3482ff284ebcd5bdcfd900766ac80b8c8` (version `2.0.3`). It does not
-contain development code from v2.1.0. The private GitHub staging URL is
-<https://github.com/shintaromori/examchecker-v2-public>. Public release and
-paper identifiers have not yet been approved. All rights are reserved;
-this repository grants no reuse license.
+## Version policy and release status
+
+- **v2.0.3** remains the preserved Paper 1 baseline.
+- **v2.1.0** is the recommended version for subsequent research, including
+  Paper 2's repeated review experiments.
+- **v2.2.0 and later** are separate development lines and are not included.
+
+The GitHub repository is public. This `release/v2.1.0` branch is a local
+release candidate and has not been pushed or published as a GitHub Release.
+Final publication is pending the research lead's instruction. The public
+repository's existing `main` branch and v2.0.3 history are not rewritten.
+All rights are reserved; this repository grants no reuse license.
 
 > **Data and rights notice:** The public-safe exports are derived records, not
 > the original experiment databases or complete experiment records. Standalone
@@ -37,12 +42,15 @@ The pipeline has six stages:
    curriculum reference.
 4. **Stage 4 - Clarity review:** reviews Q for possible ambiguity or clarity
    issues; it does not receive A or B.
-5. **Stage 5 - Answer/question assessment:**
-   - **Stage 5A** assesses Q validity and A correctness under M0 and M1.
-   - **Stage 5B** independently assesses B from Q and B; it does not receive A
-     or Stage 5A judgments.
-6. **Stage 6 - Aggregation:** deterministically aggregates saved stage records
-   and reports completion and consistency status. It makes no LLM request.
+5. **Stage 5 - Five independent assessments:**
+   - **5Q:** question validity from Q only.
+   - **5QA:** question validity from Q and target answer A.
+   - **5QB:** question validity from Q and independent answer B.
+   - **5A:** target-answer A correctness from Q and A.
+   - **5B:** independent-answer B correctness from Q and B.
+   Each is a separate Stage Run with its own inputs and structured output.
+6. **Stage 6 - Aggregation:** deterministically aggregates results from one
+   Pipeline Run. It makes no LLM request and does not vote across judgments.
 
 LLM judgments are model outputs, not expert judgments. In particular,
 Stage 2's independent answer B, Stage 3/4 outputs, and Stage 5B judgments in
@@ -50,23 +58,26 @@ the reported studies were not independently evaluated by experts.
 
 ## Pipeline modes
 
-- **Standard mode** uses Stages 1, 2, 3, 4, 5A M0/M1, 5B, and 6.
-- **Direct mode** skips independent answer generation and B-dependent checks.
-  It uses Stages 1, 3, 4, 5A M0, and 6. Direct mode still requires Q, target
-  answer A, and SCOPE for Stage 3.
+- **Standard mode** runs Stages 1–4, 5Q, 5QA, 5QB, 5A, 5B, and 6.
+- **Direct mode** does not generate B and runs Stages 1, 3, 4, 5Q, 5QA, 5A,
+  and 6. It does not run B-dependent 5QB or 5B.
 
 Use a separate SQLite database for each mode. New databases are locked to a
 mode through their SQLite `application_id`. The database schema version is
-**4**.
+**5**.
 
-## Stage 5A conditions: M0 and M1
+## Conditions and Pipeline Runs
 
-- **M0:** Stage 5A receives Q and target answer A.
-- **M1:** Stage 5A receives Q, A, and the current independent answer B.
+An immutable **Condition** identifies the normalized input materials, mode,
+selected Stage settings, and condition fingerprint. Repeated executions share
+a Condition while receiving distinct **Pipeline Run IDs** and repetition
+numbers. A Stage Run is linked to exactly one Pipeline Run, so Stage 6 cannot
+accidentally aggregate another repetition. Run-specific generated answer B is
+preserved with its producing Stage Run.
 
-The two conditions use the same Stage 5A output contract. `compare-m0-m1`
-compares saved results; it does not run an LLM. If SCOPE changes, the system
-invalidates B and dependent results tied to the previous scope.
+The existing standalone Stage and M0/M1 entry points remain available for
+compatibility. The recommended v2.1.0 repeated-experiment entry point is
+`run-pipeline`.
 
 ## Installation
 
@@ -117,60 +128,67 @@ uv run examchecker-v2 --config config.toml material-add \
   --exam-id EXAM_ID --role target_answer --file /path/to/target_answer.tex
 uv run examchecker-v2 --config config.toml material-add \
   --exam-id EXAM_ID --role scope --file /path/to/scope.txt
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID --stage 1
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID --stage 2
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID --stage 3
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID --stage 4
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID \
-  --stage 5a --variant M0
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID \
-  --stage 5a --variant M1
-uv run examchecker-v2 --config config.toml compare-m0-m1 --exam-id EXAM_ID
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID --stage 5b
-uv run examchecker-v2 --config config.toml run --exam-id EXAM_ID --stage 6
-uv run examchecker-v2 --config config.toml report --exam-id EXAM_ID
+uv run examchecker-v2 --config config.toml run-pipeline \
+  --exam-id EXAM_ID --repetition 1
+uv run examchecker-v2 --config config.toml report \
+  --exam-id EXAM_ID --pipeline-run-id PIPELINE_RUN_ID
 ```
 
-Replace `EXAM_ID` with the identifier printed by `exam-create`. Stage 2 in
-Standard mode requires a non-empty, valid SCOPE before any LLM call. Stage 6
-must be run explicitly to save an updated aggregate; `report` displays the
-latest saved Stage 6 result without modifying the database.
+Replace `EXAM_ID` with the identifier printed by `exam-create` and
+`PIPELINE_RUN_ID` with the run ID returned by `run-pipeline`. Standard Stage 2
+requires a non-empty, valid SCOPE before any LLM call. `report` reads the saved
+Stage 6 result and does not make an LLM request. Individual Stages can be run
+for diagnosis by passing the same `--pipeline-run-id`; see
+[v2.1.0 usage](docs/USAGE_v2.1.0.md).
 
-For Direct mode, set `[pipeline] mode = "direct"` and use a different SQLite
-path. Run only Stages 1, 3, 4, 5A M0, and 6; requests for Stage 2, M1, Stage 5B,
-or `compare-m0-m1` are rejected.
+Provider and model settings are configured per pipeline Stage in TOML. The
+five Stage 5 assessments use the existing `stage5a` settings for 5Q/5QA/5QB/5A
+and `stage5b` settings for 5B. Direct mode must use a separate SQLite file.
+Schema tables and run relationships are documented in
+[Database schema v5](docs/DB_SCHEMA_v2.1.0.md).
 
-## Paper 1 experiments
+## v2.1.0 research results
 
-The saved results cover:
+The completed baseline contains 640 Pipeline Runs: 24 normal questions and 8
+fixed Mutation cases, each run ten times with Qwen3.8:27b and GPT-6 Luna.
+The saved SQLite databases and per-run free-text outputs are not included in
+this public repository. A sanitized aggregate export is available at
+[`results/v2.1.0/stage5_aggregate_metrics.csv`](results/v2.1.0/stage5_aggregate_metrics.csv).
 
-### Normal-problem repeated experiment
+The fixed normal Gold results show Stage 5 FPRs between 0% and 0.50%. On the
+Mutation design labels, 5Q detected 20/20 Q defects for both models, and 5A
+detected 17/20 official-answer A defects for Qwen and 20/20 for GPT-6 Luna.
+When defective A was included in 5QA, it also caused some normal Q text to be
+judged invalid: 19/20 such judgments for Qwen and 15/20 for Luna. This supports
+keeping question and answer assessments separate; it is not a general
+performance guarantee.
 
-- 24 mathematics questions and 60 subquestions from Hirosaki University
-  entrance examinations for 2025 and 2026.
-- Standard mode; Qwen3.8:27B (`qwen3.8:27b`) and GPT-6 Luna (`gpt-6-luna`).
-- Ten replications per model.
-- The normal Q/A/SCOPE Gold inputs were expert-reviewed. Answer A was generated
-  with ChatGPT; its mathematical correctness was checked by Mori and Nogata.
+The v2.1.0 Mutation summary uses `expected_labels.json` as design expectations
+for the mutated subquestion; these labels are not treated here as
+expert-confirmed truth. The unchanged subquestions use the approved canonical
+Gold where applicable. Independent answer B has no approved correctness Gold:
+5B accuracy, TPR, FNR, and FPR are therefore **not evaluated**.
 
-### Mutation repeated experiment
+For denominator rules, uncertain/missing handling, Stage-specific execution
+failures, v2.0.3 comparisons, and the detailed research interpretation, see
+[v2.1.0 research results](docs/RESEARCH_RESULTS_v2.1.0.md). The aggregate CSV
+contains no question text, case identifiers, per-run decisions, rationales,
+prompts, or raw provider responses.
 
-- Eight cases (`C0`, `C2b`, `C3a`, `C3b`, `C4`, `C5`, `C6a`, `C7a`).
-- Two models and ten replications per case/model: 160 problem-level case runs.
-- The expected Q and A labels were confirmed by mathematics experts.
-- The underlying original and mutated problem/answer text is not included.
+## v2.0.3 Paper 1 baseline
 
-Machine-readable scope, source provenance, review status, and experiment
-settings are in [`data/public/manifest.json`](data/public/manifest.json),
+v2.0.3 remains the preserved Paper 1 baseline. Its previously saved M0/M1
+normal and Mutation results are not overwritten or re-run by v2.1.0. Existing
+public-safe source provenance and sanitized exports remain in
+[`data/public/manifest.json`](data/public/manifest.json),
 [`data/public/problem_references.csv`](data/public/problem_references.csv),
 [`data/public/mutation_labels.csv`](data/public/mutation_labels.csv), and
 [`data/public/experiment_conditions.json`](data/public/experiment_conditions.json).
-Saved result tables are under [`results/`](results/).
+The v2.0.3 result exports remain under [`results/`](results/).
 
-The normal experiment reported Stage 5A false-positive rate (FPR) / unconditional
-correct judgment rate (UCJR) of 0% / 100% in M0 for both models. In M1, the
-values were 0% / 99.00% for Qwen3.8:27B and 0% / 99.67% for GPT-6 Luna.
-The Mutation experiment's main all-subquestion Stage 5A results were:
+The v2.0.3 normal experiment reported Stage 5A FPR / UCJR of 0% / 100% in M0
+for both models. Its M1 values were 0% / 99.00% for Qwen3.8:27B and 0% /
+99.67% for GPT-6 Luna. Its Mutation Stage 5A results were:
 
 | Model | Target | M0 TPR / FPR / UCJR | M1 TPR / FPR / UCJR |
 |---|---|---:|---:|
@@ -179,23 +197,26 @@ The Mutation experiment's main all-subquestion Stage 5A results were:
 | GPT-6 Luna | Q validity | 100% / 0% / 100% | 100% / 0% / 100% |
 | GPT-6 Luna | A correctness | 100% / 0% / 98.33% | 100% / 0% / 95.42% |
 
-These are descriptive results for the fixed experiment data. They are not
-population estimates or a causal estimate of M0/M1 effects. Stage 3/4
+These v2.0.3 results are descriptive for that fixed experiment and are not
+population estimates or a causal estimate of M0/M1 effects. Do not mix the
+v2.0.3 M0/M1 conditions with the different v2.1.0 Stage 5 inputs. Stage 3/4
 observations and Stage 5B results are not expert-confirmed accuracy labels.
 
 ## Verify saved results and reproduce experiments
 
-To check the published safe exports and recalculate the reported Stage 5A
-summary values without an LLM request:
+The v2.0.3 public-export verifier recalculates the published Stage 5A summary
+values without an LLM request:
 
 ```sh
 uv run --no-sync python scripts/verify_public_results.py
 ```
 
-This recomputes the reported Stage 5A summary values from the published
-per-run CSVs and checks them against the saved normal and Mutation aggregate
-CSVs. This is re-aggregation/verification of published results; it does not
-rerun the original LLM experiments or access or modify an experiment database.
+This checks the existing v2.0.3 normal and Mutation exports; it does not rerun
+the original LLM experiments or access an experiment database. The v2.1.0
+aggregate-only Stage 5 export is
+[`results/v2.1.0/stage5_aggregate_metrics.csv`](results/v2.1.0/stage5_aggregate_metrics.csv).
+It contains no per-run decisions or free-text explanations. Raw v2.1.0
+databases are not part of this public package.
 
 Re-running an LLM experiment is a separate activity requiring the original
 question/answer inputs and provider access. Those inputs are not included;
@@ -214,17 +235,24 @@ identical text or judgments.
   problem numbers, and links to the university's official PDFs; it contains no
   problem text.
 - `data/public/mutation_labels.csv`: the eight expert-confirmed Q/A label
-  pairs, without the original or modified statements.
-- `results/normal/`: safe aggregate tables and a Stage 5A Q/A label export;
+  pairs used by the existing v2.0.3 public export, without the original or
+  modified statements.
+- `results/normal/`: v2.0.3 safe aggregate tables and a Stage 5A Q/A label export;
   free-text reasons, run identifiers, and prompt hashes are omitted from the
   per-run export.
-- `results/mutation/`: saved Stage 5A metrics and per-run M0/M1 categorical
-  decisions; no question or answer text is present.
+- `results/mutation/`: v2.0.3 saved Stage 5A metrics and per-run M0/M1
+  categorical decisions; no question or answer text is present.
+- `results/v2.1.0/stage5_aggregate_metrics.csv`: sanitized v2.1.0 Stage 5
+  aggregate counts and rates. Mutation subquestion 3 uses design expectations,
+  not expert-confirmed labels. 5B correctness metrics are blank because no
+  approved Gold for generated answer B exists.
+- `results/v2.1.0/README.md`: column definitions and aggregation limits for the
+  v2.1.0 public result export.
 - `papers/paper1/main_ja.pdf`: the latest 36-page Japanese research/technical
   paper. The authors confirmed the quoted exam statements for inclusion. Its
   LaTeX sources are not included.
-- `src/`, `tests/`, and `scripts/`: the v2.0.3 implementation and selected
-  evaluation/analysis code.
+- `src/`, `tests/`, and `scripts/`: the v2.1.0 implementation, regression
+  tests, and public-result verifier.
 
 ## Copyright and excluded material
 
@@ -243,9 +271,10 @@ does not include:
 - credentials or other secrets.
 
 Some analysis scripts require raw experiment databases that are intentionally
-not distributed. This repository's public verifier operates only on the
-sanitized CSV exports. See the data policy and publication-candidate list
-before any public release.
+not distributed. This repository's v2.0.3 verifier operates only on the
+sanitized CSV exports. The v2.1.0 summary does not contain problem identifiers,
+per-run rows, mathematical reasons, prompts, provider responses, or databases.
+See the data policy and publication-candidate list before adding any material.
 
 ## Papers, technical material, license, and citation
 
@@ -255,8 +284,10 @@ The latest 36-page Japanese technical version is included as
 [`papers/paper1/main_ja.pdf`](papers/paper1/main_ja.pdf); the authors confirmed
 the exam-question quotations in that paper for inclusion. No paper LaTeX
 sources are included. The English journal-submission PDF will be added after
-the arXiv publication, when its arXiv URL can be listed. The v2.0.3 release
-notes are in [`docs/releases/`](docs/releases/).
+the arXiv publication, when its arXiv URL can be listed. Release notes are in
+[`docs/releases/EXAMCHECKER_v2.1.0_release_notes_20261215.md`](docs/releases/EXAMCHECKER_v2.1.0_release_notes_20261215.md);
+the v2.0.3 Paper 1 baseline notes remain
+[`here`](docs/releases/EXAMCHECKER_v2.0.3_release_notes_20261201.md).
 
 All rights are reserved by the respective copyright holders for the software,
 paper, and experiment data/results. Repository availability is for viewing and
@@ -265,14 +296,8 @@ commercially use these materials is granted. The Japanese paper PDF is not
 covered by a software license, and third-party works remain under their
 respective rights. No MIT or other permissive license is adopted.
 [`LICENSE`](LICENSE) records this rights notice.
-[`CITATION.cff`](CITATION.cff) provides the software citation metadata; DOI
-and arXiv identifiers are omitted until they are assigned.
-
-A provisional software reference, pending author approval, is:
-
-> EXAMCHECKER v2.0.3, source commit `52ef19f3482ff284ebcd5bdcfd900766ac80b8c8`
-> (2026-12-01). Paper 1: “Development and Empirical Evaluation of an LLM-Based
-> Review Support System for University Mathematics Entrance Examinations.”
+`CITATION.cff` identifies v2.1.0. DOI and arXiv identifiers remain omitted
+until assigned.
 
 ## Official examination sources
 

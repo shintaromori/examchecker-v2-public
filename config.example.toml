@@ -5,7 +5,7 @@ mode = "standard"
 path = "data/examchecker-v2.sqlite3"
 
 [providers]
-timeout_seconds = 180
+timeout_seconds = 600
 
 [providers.ollama]
 base_url = "http://127.0.0.1:11434"
@@ -42,7 +42,7 @@ provider = "ollama"
 model = "qwen3.8:27b"
 reasoning = "on"
 temperature = 1
-max_input_tokens = 16384
+max_input_tokens = 32768
 max_output_tokens = 12288
 structured_output = "json_schema"
 
@@ -60,7 +60,7 @@ provider = "ollama"
 model = "qwen3.8:27b"
 reasoning = "on"
 temperature = 1
-max_input_tokens = 16384
+max_input_tokens = 32768
 max_output_tokens = 16384
 structured_output = "json_schema"
 
@@ -69,7 +69,7 @@ provider = "ollama"
 model = "qwen3.8:27b"
 reasoning = "on"
 temperature = 1
-max_input_tokens = 16384
+max_input_tokens = 24576
 max_output_tokens = 32768
 structured_output = "json_schema"
 

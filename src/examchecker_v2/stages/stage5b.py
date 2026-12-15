@@ -17,11 +17,17 @@ SYSTEM = (
 )
 
 
-def build(path: str, exam_id: str) -> tuple[str, str, dict, list[Material]]:
+def build(
+    path: str,
+    exam_id: str,
+    pipeline_run_id: str | None = None,
+) -> tuple[str, str, dict, list[Material]]:
     try:
         question = get_material(path, exam_id, "question")
         assert question is not None
-        independent = get_current_independent_answer(path, exam_id, question.id)
+        independent = get_current_independent_answer(
+            path, exam_id, question.id, pipeline_run_id
+        )
         question_text = question.text()
         answer_text = independent.text()
     except (KeyError, RuntimeError, ValueError) as exc:

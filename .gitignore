@@ -40,3 +40,7 @@ results/**
 !results/normal/**
 !results/mutation/
 !results/mutation/**
+# Public-safe aggregate-only v2.1.0 result export
+!results/v2.1.0/
+!results/v2.1.0/README.md
+!results/v2.1.0/stage5_aggregate_metrics.csv

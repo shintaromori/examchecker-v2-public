@@ -18,6 +18,7 @@ R7K_03_DATA_FILES = (
     "data/fixed/R7K/R7K-03/target_answer.tex",
 )
 
+
 class FakeOllamaClient(FakeClient):
     def __init__(self, config, settings) -> None:
         super().__init__()
@@ -204,7 +205,7 @@ def test_official_cli_runs_all_mode_provider_combinations_offline(
             "SELECT role, content FROM materials WHERE exam_id=?", (exam_id,)
         ).fetchall()
 
-    assert schema_version == 4
+    assert schema_version == 5
     assert app_id == (0x45584431 if mode == "direct" else 0x45585331)
     assert [(row[1], row[2]) for row in runs] == expected_stages
     assert len(calls) == expected_calls

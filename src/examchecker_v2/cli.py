@@ -10,7 +10,13 @@ from typing import Sequence
 from examchecker_v2 import db
 from examchecker_v2.config import load_config
 from examchecker_v2.evaluation import CASES, configure_experiment, run_r7_evaluation
-from examchecker_v2.pipeline import ClientFactory, compare_m0_m1, create_client, run_stage
+from examchecker_v2.pipeline import (
+    ClientFactory,
+    compare_m0_m1,
+    create_client,
+    run_pipeline,
+    run_stage,
+)
 from examchecker_v2.stages.stage6 import render_markdown
 
 
@@ -51,8 +57,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="run one independent Stage")
     run.add_argument("--exam-id", required=True)
-    run.add_argument("--stage", required=True, choices=("1", "2", "3", "4", "5a", "5b", "6"))
+    run.add_argument(
+        "--stage",
+        required=True,
+        choices=(
+            "1", "2", "3", "4", "5a", "5b",
+            "5Q", "5QA", "5QB", "5A", "5B", "6",
+        ),
+    )
     run.add_argument("--variant", choices=("M0", "M1"))
+    run.add_argument("--pipeline-run-id")
+
+    pipeline = commands.add_parser(
+        "run-pipeline", help="run the v2.1 Pipeline Run"
+    )
+    pipeline.add_argument("--exam-id", required=True)
+    pipeline.add_argument("--repetition", type=int)
 
     compare = commands.add_parser(
         "compare-m0-m1", help="run Stage 5A baseline and with-answer-context"
@@ -84,6 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
         "report", help="show the latest saved Stage 6 report"
     )
     report.add_argument("--exam-id", required=True)
+    report.add_argument("--pipeline-run-id")
     return parser
 
 
@@ -168,11 +189,20 @@ def run_command(
             args.stage,
             variant=args.variant,
             client_factory=client_factory,
+            pipeline_run_id=args.pipeline_run_id,
         )
         if args.stage == "6":
             print(render_markdown(result["output"]))
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.command == "run-pipeline":
+        result = run_pipeline(
+            config,
+            args.exam_id,
+            repetition=args.repetition,
+            client_factory=client_factory,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "compare-m0-m1":
         result = compare_m0_m1(
             config, args.exam_id, client_factory=client_factory
@@ -183,7 +213,10 @@ def run_command(
             raise RuntimeError(f"database does not exist: {config.database_path}")
         db.validate_mode(config.database_path, config.pipeline_mode)
         report = db.latest_completed_stage_output(
-            config.database_path, args.exam_id, "stage6"
+            config.database_path,
+            args.exam_id,
+            "stage6",
+            pipeline_run_id=args.pipeline_run_id,
         )
         if report is None:
             raise RuntimeError(f"no completed Stage 6 report for {args.exam_id}")

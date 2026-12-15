@@ -6,7 +6,7 @@ import math
 import socket
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -25,7 +25,7 @@ from examchecker_v2.models import (
     StageOutputError,
 )
 from examchecker_v2.providers import LLMClient, create_client
-from examchecker_v2.stages import stage1, stage2, stage3, stage4, stage5a, stage5b
+from examchecker_v2.stages import stage1, stage2, stage3, stage4, stage5, stage5a, stage5b
 from examchecker_v2.stages.contracts import validate_output
 from examchecker_v2.stages.output_instructions import build_system_prompt
 from examchecker_v2.stages.output_validation import (
@@ -131,7 +131,7 @@ def _stage5_alignment_error(
     output: Any,
     expected_numbers: list[int],
 ) -> str | None:
-    if stage not in {"stage5a", "stage5b"} or not isinstance(output, dict):
+    if stage not in {"stage5a", "stage5b", "5q", "5qa", "5qb", "5a", "5b"} or not isinstance(output, dict):
         return None
     subquestions = output.get("subquestions")
     if not isinstance(subquestions, list) or not all(
@@ -162,10 +162,13 @@ def normalize_stage(stage: str) -> str:
         "4": "stage4",
         "5a": "stage5a",
         "5b": "stage5b",
+        "5q": "5q",
+        "5qa": "5qa",
+        "5qb": "5qb",
         "6": "stage6",
     }
     normalized = aliases.get(stage.lower(), stage.lower())
-    if normalized not in {*BUILDERS, "stage5a", "stage6"}:
+    if normalized not in {*BUILDERS, "stage5a", "stage6", "5q", "5qa", "5qb"}:
         raise ValueError(f"unknown stage: {stage}")
     return normalized
 
@@ -215,7 +218,7 @@ def _actual_cost(
 
 
 def _output_attempt_limit(stage: str) -> int:
-    if stage in {"stage5a", "stage5b"}:
+    if stage in {"stage5a", "stage5b", "5q", "5qa", "5qb", "5a", "5b"}:
         return MAX_STAGE5_ALIGNMENT_ATTEMPTS
     if stage in {"stage2", "stage3", "stage4"}:
         return MAX_OUTPUT_QUALITY_ATTEMPTS
@@ -300,9 +303,13 @@ def _quality_rejections(issues: list[OutputIssue]) -> list[OutputIssue]:
 
 
 def _stage2_dependency_error(
-    config: AppConfig, exam_id: str, stage: str, variant: str | None
+    config: AppConfig,
+    exam_id: str,
+    stage: str,
+    variant: str | None,
+    pipeline_run_id: str | None = None,
 ) -> str | None:
-    requires_answer = stage == "stage5b" or (
+    requires_answer = stage in {"stage5b", "5qb", "5b"} or (
         stage == "stage5a" and variant == "M1"
     )
     if stage != "stage3" and not requires_answer:
@@ -312,7 +319,7 @@ def _stage2_dependency_error(
 
     stage2_runs = [
         item
-        for item in db.stage_runs(config.database_path, exam_id)
+        for item in db.stage_runs(config.database_path, exam_id, pipeline_run_id)
         if item["stage"] == "stage2"
     ]
     latest = stage2_runs[-1] if stage2_runs else None
@@ -346,7 +353,7 @@ def _stage2_dependency_error(
     assert question is not None
     try:
         db.get_current_independent_answer(
-            config.database_path, exam_id, question.id
+            config.database_path, exam_id, question.id, pipeline_run_id
         )
     except KeyError:
         return (
@@ -355,17 +362,109 @@ def _stage2_dependency_error(
     return None
 
 
+def start_pipeline_run(
+    config: AppConfig,
+    exam_id: str,
+    repetition: int | None = None,
+    selected_stages: list[str] | None = None,
+) -> str:
+    """Create an immutable execution condition and one Pipeline Run."""
+    db.initialize(config.database_path, config.pipeline_mode)
+    stage_settings = {
+        name: asdict(settings) for name, settings in sorted(config.stages.items())
+    }
+    material_ids = db.latest_material_ids(config.database_path, exam_id)
+    # Generated independent answers belong to each Pipeline Run, not its condition.
+    material_ids.pop("independent_answer", None)
+    spec = {
+        "materials": material_ids,
+        "mode": config.pipeline_mode,
+        "stages": selected_stages or [],
+        "stage_settings": stage_settings,
+    }
+    condition_id = db.create_condition(config.database_path, exam_id, spec)
+    return db.create_pipeline_run(
+        config.database_path, condition_id, repetition=repetition
+    )
+
+
+def run_pipeline(
+    config: AppConfig,
+    exam_id: str,
+    repetition: int | None = None,
+    client_factory: ClientFactory = create_client,
+) -> dict[str, Any]:
+    """Run the v2.1 pipeline and retain partial B-dependent execution states."""
+    selected_stages = ["stage1", "stage3", "stage4", "5Q", "5QA", "5A", "stage6"]
+    if config.pipeline_mode == "standard":
+        selected_stages.insert(1, "stage2")
+        selected_stages[-1:-1] = ["5QB", "5B"]
+    pipeline_run_id = start_pipeline_run(
+        config, exam_id, repetition=repetition, selected_stages=selected_stages
+    )
+    outputs: dict[str, Any] = {}
+    stages = [stage for stage in selected_stages if stage != "stage6"]
+    try:
+        for stage in stages:
+            try:
+                result = run_stage(
+                    config,
+                    exam_id,
+                    stage,
+                    client_factory=client_factory,
+                    pipeline_run_id=pipeline_run_id,
+                )
+            except (
+                BudgetError,
+                KeyError,
+                ProviderError,
+                StageInputError,
+                StageOutputError,
+            ):
+                continue
+            outputs[stage] = result["output"]
+        report_result = run_stage(
+            config,
+            exam_id,
+            "stage6",
+            client_factory=client_factory,
+            pipeline_run_id=pipeline_run_id,
+        )
+        outputs["stage6"] = report_result["output"]
+        db.finish_pipeline_run(config.database_path, pipeline_run_id, "completed")
+    except Exception as exc:
+        db.finish_pipeline_run(
+            config.database_path, pipeline_run_id, "failed", error=str(exc)
+        )
+        raise
+    return {
+        "exam_id": exam_id,
+        "pipeline_run_id": pipeline_run_id,
+        "outputs": outputs,
+        "report": outputs.get("stage6"),
+    }
+
+
 def run_stage(
     config: AppConfig,
     exam_id: str,
     stage: str,
     variant: str | None = None,
     client_factory: ClientFactory = create_client,
+    pipeline_run_id: str | None = None,
 ) -> dict[str, Any]:
-    stage_name = normalize_stage(stage)
+    stage_name = (
+        stage.lower()
+        if stage in {"5A", "5B"}
+        else normalize_stage(stage)
+    )
     db.initialize(config.database_path, config.pipeline_mode)
+    if pipeline_run_id is None:
+        pipeline_run_id = db.ensure_legacy_pipeline_run(
+            config.database_path, exam_id, config.pipeline_mode
+        )
     if config.pipeline_mode == "direct" and (
-        stage_name in {"stage2", "stage5b"}
+        stage_name in {"stage2", "stage5b", "5qb", "5b"}
         or (stage_name == "stage5a" and variant == "M1")
     ):
         raise StageInputError(f"{stage_name} is unavailable in direct mode")
@@ -373,10 +472,13 @@ def run_stage(
         if variant is not None:
             raise StageInputError("stage6 does not accept a variant")
         run_id = db.create_stage_run(
-            config.database_path, exam_id, stage_name, None, []
+            config.database_path, exam_id, stage_name, None, [], pipeline_run_id
         )
         report = build_report(
-            str(config.database_path), exam_id, mode=config.pipeline_mode
+            str(config.database_path),
+            exam_id,
+            mode=config.pipeline_mode,
+            pipeline_run_id=pipeline_run_id,
         )
         report["mode"] = config.pipeline_mode
         db.finish_stage_run(
@@ -386,11 +488,16 @@ def run_stage(
 
     actual_variant = (variant or "M0") if stage_name == "stage5a" else None
     run_id = db.create_stage_run(
-        config.database_path, exam_id, stage_name, actual_variant, []
+        config.database_path,
+        exam_id,
+        stage_name,
+        actual_variant,
+        [],
+        pipeline_run_id,
     )
     started = time.perf_counter()
     dependency_error = _stage2_dependency_error(
-        config, exam_id, stage_name, actual_variant
+        config, exam_id, stage_name, actual_variant, pipeline_run_id
     )
     if dependency_error is not None:
         db.finish_stage_run(
@@ -401,12 +508,32 @@ def run_stage(
             duration_ms=0,
         )
         raise StageInputError(dependency_error)
-    if stage_name == "stage5a":
+    if stage_name in {"5q", "5qa", "5qb", "5a", "5b"}:
+        stage_settings_name = stage_name
+        if stage_name not in config.stages:
+            stage_settings_name = "stage5b" if stage_name == "5b" else "stage5a"
+        try:
+            system, user, schema, materials = stage5.build(
+                str(config.database_path), exam_id, stage_name, pipeline_run_id
+            )
+        except StageInputError as exc:
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error=str(exc),
+                duration_ms=0,
+            )
+            raise
+    elif stage_name == "stage5a":
         builder = stage5a.build
         stage_settings_name = "stage5a"
         try:
             system, user, schema, materials = builder(
-                str(config.database_path), exam_id, actual_variant
+                str(config.database_path),
+                exam_id,
+                actual_variant,
+                pipeline_run_id,
             )
         except StageInputError as exc:
             db.finish_stage_run(
@@ -429,9 +556,14 @@ def run_stage(
             raise StageInputError(f"{stage_name} does not accept a variant")
         stage_settings_name = stage_name
         try:
-            system, user, schema, materials = BUILDERS[stage_name](
-                str(config.database_path), exam_id
-            )
+            if stage_name == "stage5b":
+                system, user, schema, materials = BUILDERS[stage_name](
+                    str(config.database_path), exam_id, pipeline_run_id
+                )
+            else:
+                system, user, schema, materials = BUILDERS[stage_name](
+                    str(config.database_path), exam_id
+                )
         except StageInputError as exc:
             if stage_name == "stage2":
                 available_material_ids = db.latest_material_ids(
@@ -474,11 +606,13 @@ def run_stage(
         )
         raise StageOutputError(error) from exc
     expected_question_count: int | None = None
-    if stage_name in {"stage5a", "stage5b"}:
+    if stage_name in {"stage5a", "stage5b", "5q", "5qa", "5qb", "5a", "5b"}:
         question = materials[0]
         stage1_runs = [
             item
-            for item in db.stage_runs(config.database_path, exam_id)
+            for item in db.stage_runs(
+                config.database_path, exam_id, pipeline_run_id
+            )
             if item["stage"] == "stage1"
         ]
         latest_stage1 = stage1_runs[-1] if stage1_runs else None
@@ -503,12 +637,15 @@ def run_stage(
                     "Stage 1 result for the current question has no valid question_count"
                 )
             expected_question_count = count
-            if stage_name == "stage5a":
-                system += (
-                    f"\nThe completed Stage 1 result counted {count} subquestions. "
-                    f"Return exactly {count} subquestion judgments, numbered 1 through {count}."
-                )
-            elif stage_name == "stage5b":
+            if stage_name in {
+                "stage5a",
+                "stage5b",
+                "5q",
+                "5qa",
+                "5qb",
+                "5a",
+                "5b",
+            }:
                 system += (
                     f"\nThe completed Stage 1 result counted {count} subquestions. "
                     f"Return exactly {count} subquestion judgments, numbered 1 through {count}."

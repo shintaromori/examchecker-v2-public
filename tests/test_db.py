@@ -54,7 +54,7 @@ def test_cloud_permission_requires_a_reason(app_config) -> None:
     assert exam["cloud_permission_note"] is None
 
 
-def test_new_database_schema_version_is_four(app_config) -> None:
+def test_new_database_schema_version_is_five(app_config) -> None:
     db.initialize(app_config.database_path)
     with sqlite3.connect(app_config.database_path) as connection:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -65,7 +65,7 @@ def test_new_database_schema_version_is_four(app_config) -> None:
         stage_run_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(stage_runs)")
         }
-    assert version == 4
+    assert version == 5
     assert application_id == db.APPLICATION_ID_BY_MODE["standard"]
     assert "source_stage_run_id" in columns
     assert "mode" not in stage_run_columns
@@ -78,7 +78,7 @@ def test_new_direct_database_is_mode_locked(app_config) -> None:
 
     assert db.validate_mode(path, "direct") == "direct"
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert connection.execute("PRAGMA application_id").fetchone()[0] == (
             db.APPLICATION_ID_BY_MODE["direct"]
         )
@@ -189,7 +189,7 @@ def test_schema_three_migrates_additive_audit_tables(app_config) -> None:
     assert loaded.id == question_id
     assert loaded.content == b"preserved"
     with sqlite3.connect(app_config.database_path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         tables = {
             row[0]
             for row in connection.execute(
@@ -229,7 +229,7 @@ def test_legacy_database_remains_unmarked_and_cannot_be_opened_as_direct(
     assert hashlib.sha256(app_config.database_path.read_bytes()).hexdigest() == before
     with sqlite3.connect(app_config.database_path) as connection:
         assert connection.execute("PRAGMA application_id").fetchone()[0] == 0
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
     loaded = db.get_material(app_config.database_path, exam_id, "question")
     assert loaded is not None
     assert loaded.content == b"preserved"
@@ -350,7 +350,7 @@ def test_schema_two_database_migrates_without_losing_materials(app_config) -> No
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(materials)")
         }
-    assert version == 4
+    assert version == 5
     assert "source_stage_run_id" in columns
 
 

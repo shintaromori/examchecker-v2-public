@@ -1,9 +1,23 @@
 # Publication candidates and author decisions
 
-This repository is a private staging copy at
-<https://github.com/shintaromori/examchecker-v2-public>. The Japanese paper
-PDF is included as described below. Other excluded items remain pending
-author/content decisions; this repository must remain private.
+This repository is public at
+<https://github.com/shintaromori/examchecker-v2-public>. Its remote `main`
+remains the v2.0.3 Paper 1 baseline. The v2.1.0 release candidate is prepared
+on a separate local branch; it has not been pushed or published as a GitHub
+Release. Final push and Release publication require the research lead's
+instruction.
+
+## v2.1.0 release candidate
+
+The candidate contains v2.1.0 source, configuration, tests, usage/database
+documentation, release notes, and one sanitized aggregate Stage 5 metrics CSV.
+It does not contain the v2.1.0 internal performance report, per-run decisions,
+problem/case identifiers, rationales, prompts, SQLite databases, or raw
+provider responses. The Mutation design-label limitation and the absence of
+correctness Gold for generated answer B are stated in the public results.
+
+The candidate does not include v2.2.0 material, Curriculum Gold/D8 assets,
+Paper 2 C-P network results, or adversarial Mutation-generation code.
 
 ## Paper files
 
@@ -34,7 +48,10 @@ Only the Japanese PDF is included. Neither paper's LaTeX source is distributed.
    findings are included. Any additional CSV, JSON, Markdown, or log must be
    screened for statements, translations, formulas copied from questions,
    prompts, and API credentials.
-5. **Official source PDFs:** only official Hirosaki University URLs and
+5. **v2.1.0 performance export:** only aggregate counts/rates are included.
+   The v2.1.0 Mutation subquestion-3 labels are treated as design expectations
+   rather than expert-confirmed labels. Stage 5B accuracy is unassessed.
+6. **Official source PDFs:** only official Hirosaki University URLs and
    identification metadata are included. No university PDF is redistributed.
 
 ## Rights status, citation, and identifiers
@@ -45,15 +62,18 @@ Author decisions still required:
   paper, and experiment data remain with their respective copyright holders;
   no license for modification, redistribution, or commercial use is granted.
 - Review the provided author names and ORCIDs in `CITATION.cff`.
-- Keep this repository private; any separate public-release decision requires
-  further author instruction.
+- The v2.1.0 public-release direction is approved. Do not push this candidate
+  or create a GitHub Release until the research lead gives the final
+  instruction.
+- Do not change the existing v2.0.3 tag/history or the all-rights-reserved
+  license. Keep v2.2.0 and later out of this release.
 - Add the DOI only after assignment. Add an arXiv identifier only after an
   approved submission and identifier assignment.
 - Confirm the final journal/preprint status and the version of the paper to
   cite.
 
 `LICENSE` and `CITATION.cff` state the all-rights-reserved, view-and-verify
-position. `CITATION.cff` includes the provided authors and repository URL; DOI
-and arXiv identifiers remain omitted until assigned. The GitHub repository
-remains private; no public release, arXiv submission, or journal submission
-has been performed.
+position. `CITATION.cff` includes the provided authors and repository URL; DOI and arXiv
+identifiers remain omitted until assigned. The repository is already public,
+but this v2.1.0 candidate branch has not been pushed and no GitHub Release,
+arXiv submission, or new journal submission has been performed.

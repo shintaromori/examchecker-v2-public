@@ -43,6 +43,28 @@ CREATE TABLE IF NOT EXISTS exams (
     cloud_permission_note TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS conditions (
+    id TEXT PRIMARY KEY,
+    exam_id TEXT NOT NULL REFERENCES exams(id),
+    fingerprint TEXT NOT NULL,
+    spec_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(exam_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS conditions_by_exam
+    ON conditions(exam_id, created_at);
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    id TEXT PRIMARY KEY,
+    condition_id TEXT NOT NULL REFERENCES conditions(id),
+    status TEXT NOT NULL
+        CHECK (status IN ('running', 'completed', 'failed')),
+    repetition INTEGER,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS pipeline_runs_by_condition
+    ON pipeline_runs(condition_id, created_at);
 CREATE TABLE IF NOT EXISTS materials (
     id TEXT PRIMARY KEY,
     exam_id TEXT NOT NULL REFERENCES exams(id),
@@ -52,7 +74,8 @@ CREATE TABLE IF NOT EXISTS materials (
     content BLOB NOT NULL,
     sha256 TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    source_stage_run_id TEXT REFERENCES stage_runs(id)
+    source_stage_run_id TEXT REFERENCES stage_runs(id),
+    supersedes_material_id TEXT REFERENCES materials(id)
 );
 CREATE INDEX IF NOT EXISTS materials_by_exam_role
     ON materials(exam_id, role, created_at);
@@ -69,6 +92,7 @@ END;
 CREATE TABLE IF NOT EXISTS stage_runs (
     id TEXT PRIMARY KEY,
     exam_id TEXT NOT NULL REFERENCES exams(id),
+    pipeline_run_id TEXT REFERENCES pipeline_runs(id),
     stage TEXT NOT NULL,
     variant TEXT,
     status TEXT NOT NULL
@@ -81,6 +105,8 @@ CREATE TABLE IF NOT EXISTS stage_runs (
 );
 CREATE INDEX IF NOT EXISTS stage_runs_by_exam_stage
     ON stage_runs(exam_id, stage, created_at);
+CREATE INDEX IF NOT EXISTS stage_runs_by_pipeline
+    ON stage_runs(pipeline_run_id, stage, created_at);
 CREATE TABLE IF NOT EXISTS llm_calls (
     id TEXT PRIMARY KEY,
     stage_run_id TEXT NOT NULL REFERENCES stage_runs(id),
@@ -235,7 +261,7 @@ _AUDIT_SCHEMA_STATEMENTS = (
 _AUDIT_SCHEMA_SQL = ";\n".join(
     statement.strip() for statement in _AUDIT_SCHEMA_STATEMENTS
 ) + ";"
-_SCHEMA_SQL = _BASE_SCHEMA_SQL + _AUDIT_SCHEMA_SQL + "\nPRAGMA user_version=4;\n"
+_SCHEMA_SQL = _BASE_SCHEMA_SQL + _AUDIT_SCHEMA_SQL + "\nPRAGMA user_version=5;\n"
 
 
 def _filename_basename(filename: str) -> str:
@@ -283,6 +309,58 @@ def _migrate_v3_to_v4(conn: sqlite3.Connection) -> None:
     for statement in _AUDIT_SCHEMA_STATEMENTS:
         conn.execute(statement)
     conn.execute("PRAGMA user_version=4")
+
+
+def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS conditions (
+            id TEXT PRIMARY KEY,
+            exam_id TEXT NOT NULL REFERENCES exams(id),
+            fingerprint TEXT NOT NULL,
+            spec_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(exam_id, fingerprint)
+        );
+        CREATE INDEX IF NOT EXISTS conditions_by_exam
+            ON conditions(exam_id, created_at);
+        CREATE TABLE IF NOT EXISTS pipeline_runs (
+            id TEXT PRIMARY KEY,
+            condition_id TEXT NOT NULL REFERENCES conditions(id),
+            status TEXT NOT NULL
+                CHECK (status IN ('running', 'completed', 'failed')),
+            repetition INTEGER,
+            error TEXT,
+            created_at TEXT NOT NULL,
+            completed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS pipeline_runs_by_condition
+            ON pipeline_runs(condition_id, created_at);
+        PRAGMA user_version=5;
+        """
+    )
+    material_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(materials)")
+    }
+    if "supersedes_material_id" not in material_columns:
+        conn.execute(
+            "ALTER TABLE materials ADD COLUMN supersedes_material_id "
+            "TEXT REFERENCES materials(id)"
+        )
+    stage_run_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(stage_runs)")
+    }
+    if "pipeline_run_id" not in stage_run_columns:
+        conn.execute(
+            "ALTER TABLE stage_runs ADD COLUMN pipeline_run_id "
+            "TEXT REFERENCES pipeline_runs(id)"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS stage_runs_by_pipeline "
+        "ON stage_runs(pipeline_run_id, stage, created_at)"
+    )
 
 
 def _stored_mode(
@@ -345,7 +423,10 @@ def initialize(path: str | Path, mode: str = "standard") -> None:
         if version == 3:
             _migrate_v3_to_v4(conn)
             version = 4
-        if version not in (0, 4):
+        if version == 4:
+            _migrate_v4_to_v5(conn)
+            version = 5
+        if version not in (0, 5):
             raise RuntimeError(
                 f"unsupported database schema version: {version}; "
                 "use a fresh database file"
@@ -392,6 +473,140 @@ def get_exam(path: str | Path, exam_id: str) -> sqlite3.Row:
     return row
 
 
+def create_condition(
+    path: str | Path,
+    exam_id: str,
+    spec: dict[str, Any],
+) -> str:
+    spec_json = json.dumps(spec, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    fingerprint = hashlib.sha256(spec_json.encode("utf-8")).hexdigest()
+    condition_id = _id()
+    with connection(path) as conn:
+        existing = conn.execute(
+            "SELECT id FROM conditions WHERE exam_id=? AND fingerprint=?",
+            (exam_id, fingerprint),
+        ).fetchone()
+        if existing is not None:
+            return existing["id"]
+        conn.execute(
+            """
+            INSERT INTO conditions (id, exam_id, fingerprint, spec_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (condition_id, exam_id, fingerprint, spec_json, _now()),
+        )
+    return condition_id
+
+
+def get_condition(path: str | Path, condition_id: str) -> sqlite3.Row:
+    with connection(path) as conn:
+        row = conn.execute(
+            "SELECT * FROM conditions WHERE id=?", (condition_id,)
+        ).fetchone()
+    if row is None:
+        raise KeyError(f"unknown condition id: {condition_id}")
+    return row
+
+
+def create_pipeline_run(
+    path: str | Path,
+    condition_id: str,
+    repetition: int | None = None,
+) -> str:
+    if repetition is not None and (type(repetition) is not int or repetition < 1):
+        raise ValueError("pipeline repetition must be a positive integer")
+    run_id = _id()
+    with connection(path) as conn:
+        conn.execute(
+            """
+            INSERT INTO pipeline_runs
+                (id, condition_id, status, repetition, created_at)
+            VALUES (?, ?, 'running', ?, ?)
+            """,
+            (run_id, condition_id, repetition, _now()),
+        )
+    return run_id
+
+
+def finish_pipeline_run(
+    path: str | Path,
+    run_id: str,
+    status: str,
+    error: str | None = None,
+) -> None:
+    if status not in {"completed", "failed"}:
+        raise ValueError(f"invalid pipeline run status: {status}")
+    with connection(path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE pipeline_runs
+            SET status=?, error=?, completed_at=?
+            WHERE id=? AND status='running'
+            """,
+            (status, error, _now(), run_id),
+        )
+        if cursor.rowcount != 1:
+            raise RuntimeError(f"pipeline run is missing or already finished: {run_id}")
+
+
+def pipeline_run(path: str | Path, run_id: str) -> sqlite3.Row:
+    with connection(path) as conn:
+        row = conn.execute(
+            "SELECT * FROM pipeline_runs WHERE id=?", (run_id,)
+        ).fetchone()
+    if row is None:
+        raise KeyError(f"unknown pipeline run id: {run_id}")
+    return row
+
+
+def pipeline_runs(path: str | Path, condition_id: str) -> list[dict[str, Any]]:
+    with connection(path) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM pipeline_runs
+            WHERE condition_id=? ORDER BY created_at, id
+            """,
+            (condition_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def ensure_legacy_pipeline_run(path: str | Path, exam_id: str, mode: str) -> str:
+    """Return the open compatibility Run used by the legacy stage API."""
+    with connection(path) as conn:
+        row = conn.execute(
+            """
+            SELECT pipeline_runs.id
+            FROM pipeline_runs
+            JOIN conditions ON conditions.id = pipeline_runs.condition_id
+            WHERE conditions.exam_id=? AND pipeline_runs.status='running'
+            ORDER BY pipeline_runs.created_at DESC, pipeline_runs.id DESC
+            LIMIT 1
+            """,
+            (exam_id,),
+        ).fetchone()
+    if row is None:
+        spec = {
+            "mode": mode,
+            "materials": latest_material_ids(path, exam_id),
+            "legacy_entrypoint": True,
+        }
+        condition_id = create_condition(path, exam_id, spec)
+        pipeline_run_id = create_pipeline_run(path, condition_id)
+    else:
+        pipeline_run_id = row["id"]
+    with connection(path) as conn:
+        conn.execute(
+            """
+            UPDATE stage_runs
+            SET pipeline_run_id=?
+            WHERE exam_id=? AND pipeline_run_id IS NULL
+            """,
+            (pipeline_run_id, exam_id),
+        )
+    return pipeline_run_id
+
+
 def allow_cloud(path: str | Path, exam_id: str, permission_note: str) -> None:
     if not permission_note.strip():
         raise ValueError("Cloud permission requires a non-empty permission note")
@@ -428,6 +643,7 @@ def add_material(
     media_type: str,
     content: bytes,
     source_stage_run_id: str | None = None,
+    supersedes_material_id: str | None = None,
 ) -> str:
     if role not in MATERIAL_ROLES:
         raise ValueError(f"unsupported material role: {role}")
@@ -455,8 +671,8 @@ def add_material(
             """
             INSERT INTO materials
                 (id, exam_id, role, filename, media_type, content, sha256, created_at,
-                 source_stage_run_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  source_stage_run_id, supersedes_material_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 material_id,
@@ -468,6 +684,7 @@ def add_material(
                 digest,
                 _now(),
                 source_stage_run_id,
+                supersedes_material_id,
             ),
         )
     return material_id
@@ -570,7 +787,10 @@ def _material_from_row(row: sqlite3.Row) -> Material:
 
 
 def get_current_independent_answer(
-    path: str | Path, exam_id: str, question_material_id: str
+    path: str | Path,
+    exam_id: str,
+    question_material_id: str,
+    pipeline_run_id: str | None = None,
 ) -> Material:
     current_material_ids = latest_material_ids(path, exam_id)
     if current_material_ids.get("question") != question_material_id:
@@ -579,15 +799,19 @@ def get_current_independent_answer(
     if scope_material_id is None:
         raise KeyError("no current scope material is available for Stage 2")
     with connection(path) as conn:
+        run_filter = "AND pipeline_run_id=?" if pipeline_run_id is not None else ""
+        run_params: tuple[Any, ...] = (exam_id,)
+        if pipeline_run_id is not None:
+            run_params += (pipeline_run_id,)
         latest_run = conn.execute(
-            """
+            f"""
             SELECT id, status, input_material_ids_json, output_json
             FROM stage_runs
-            WHERE exam_id=? AND stage='stage2'
+            WHERE exam_id=? AND stage='stage2' {run_filter}
             ORDER BY created_at DESC, id DESC
             LIMIT 1
             """,
-            (exam_id,),
+            run_params,
         ).fetchone()
         if latest_run is None:
             raise KeyError("no Stage 2 run has generated an independent answer")
@@ -637,18 +861,21 @@ def create_stage_run(
     stage: str,
     variant: str | None,
     input_material_ids: list[str],
+    pipeline_run_id: str | None = None,
 ) -> str:
     run_id = _id()
     with connection(path) as conn:
         conn.execute(
             """
             INSERT INTO stage_runs
-                (id, exam_id, stage, variant, status, input_material_ids_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (id, exam_id, pipeline_run_id, stage, variant, status,
+                 input_material_ids_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
                 exam_id,
+                pipeline_run_id,
                 stage,
                 variant,
                 "running",
@@ -1170,19 +1397,30 @@ def m0_m1_comparison_events(
     return results
 
 
-def stage_runs(path: str | Path, exam_id: str) -> list[dict[str, Any]]:
+def stage_runs(
+    path: str | Path,
+    exam_id: str,
+    pipeline_run_id: str | None = None,
+) -> list[dict[str, Any]]:
+    run_filter = "AND pipeline_run_id=?" if pipeline_run_id is not None else ""
+    params: tuple[Any, ...] = (exam_id,)
+    if pipeline_run_id is not None:
+        params += (pipeline_run_id,)
     with connection(path) as conn:
         rows = conn.execute(
-            """
-            SELECT id, stage, variant, status, input_material_ids_json, output_json,
-                   error, created_at, duration_ms
-            FROM stage_runs WHERE exam_id=? ORDER BY created_at, id
+            f"""
+            SELECT id, pipeline_run_id, stage, variant, status,
+                   input_material_ids_json, output_json, error, created_at, duration_ms
+            FROM stage_runs
+            WHERE exam_id=? {run_filter}
+            ORDER BY created_at, id
             """,
-            (exam_id,),
+            params,
         ).fetchall()
     return [
         {
             "id": row["id"],
+            "pipeline_run_id": row["pipeline_run_id"],
             "stage": row["stage"],
             "variant": row["variant"],
             "status": row["status"],
@@ -1197,19 +1435,26 @@ def stage_runs(path: str | Path, exam_id: str) -> list[dict[str, Any]]:
 
 
 def latest_completed_stage_output(
-    path: str | Path, exam_id: str, stage: str
+    path: str | Path,
+    exam_id: str,
+    stage: str,
+    pipeline_run_id: str | None = None,
 ) -> dict[str, Any] | None:
+    run_filter = "AND pipeline_run_id=?" if pipeline_run_id is not None else ""
+    params: tuple[Any, ...] = (exam_id, stage)
+    if pipeline_run_id is not None:
+        params += (pipeline_run_id,)
     database_uri = f"{Path(path).expanduser().resolve().as_uri()}?mode=ro"
     with closing(sqlite3.connect(database_uri, uri=True, timeout=30)) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
-            """
+            f"""
             SELECT output_json FROM stage_runs
-            WHERE exam_id=? AND stage=? AND status='completed'
+            WHERE exam_id=? AND stage=? AND status='completed' {run_filter}
             ORDER BY created_at DESC, id DESC
             LIMIT 1
             """,
-            (exam_id, stage),
+            params,
         ).fetchone()
     if row is None or row["output_json"] is None:
         return None

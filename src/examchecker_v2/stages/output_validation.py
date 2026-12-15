@@ -22,7 +22,17 @@ _HEX_DIGITS = set("0123456789abcdefABCDEF")
 _MATH_FIELDS = {
     "stage2": {"/answer_text"},
 }
-_STAGE1_TO_5_MATH_FIELDS = {"stage3", "stage4", "stage5a", "stage5b"}
+_STAGE1_TO_5_MATH_FIELDS = {
+    "stage3",
+    "stage4",
+    "stage5a",
+    "stage5b",
+    "5q",
+    "5qa",
+    "5qb",
+    "5a",
+    "5b",
+}
 
 
 @dataclass(frozen=True)
@@ -270,7 +280,7 @@ def _is_math_field(stage: str, pointer: str) -> bool:
         return pointer.startswith("/findings/") and pointer.endswith("/text")
     if stage == "stage4":
         return pointer.startswith("/findings/")
-    if stage in {"stage5a", "stage5b"}:
+    if stage in {"stage5a", "stage5b", "5q", "5qa", "5qb", "5a", "5b"}:
         return pointer.endswith("/mathematical_reason")
     return False
 

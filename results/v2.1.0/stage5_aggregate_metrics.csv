@@ -1,0 +1,45 @@
+﻿version,corpus,model,stage,scope,label_basis,planned_judgment_slots,expected_label_slots,unassessed_slots_no_gold,recognized_outputs_including_uncertain,valid_output_rate_percent,TP,TN,FP,FN,uncertain,missing_or_unrecognized_outputs,TPR_percent,FNR_percent,FPR_percent
+v2.1.0,mutation,luna,5a,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,240,100.0,20,220,0,0,0,0,100.0,0.0,0.0
+v2.1.0,mutation,luna,5a,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,20,0,0,0,0,,,0.0
+v2.1.0,mutation,luna,5a,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,20,0,0,0,0,0,100.0,0.0,
+v2.1.0,mutation,luna,5a,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,160,100.0,0,160,0,0,0,0,,,0.0
+v2.1.0,mutation,luna,5b,all_subquestions,No approved correctness Gold for generated answer B; unassessed,240,0,240,240,100.0,,,,,0,0,,,
+v2.1.0,mutation,luna,5q,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,240,100.0,20,220,0,0,0,0,100.0,0.0,0.0
+v2.1.0,mutation,luna,5q,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,20,0,0,0,0,0,100.0,0.0,
+v2.1.0,mutation,luna,5q,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,20,0,0,0,0,,,0.0
+v2.1.0,mutation,luna,5q,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,160,100.0,0,160,0,0,0,0,,,0.0
+v2.1.0,mutation,luna,5qa,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,240,100.0,20,205,15,0,0,0,100.0,0.0,6.8182
+v2.1.0,mutation,luna,5qa,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,20,0,0,0,0,0,100.0,0.0,
+v2.1.0,mutation,luna,5qa,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,5,15,0,0,0,,,75.0
+v2.1.0,mutation,luna,5qa,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,160,100.0,0,160,0,0,0,0,,,0.0
+v2.1.0,mutation,luna,5qb,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,240,100.0,20,220,0,0,0,0,100.0,0.0,0.0
+v2.1.0,mutation,luna,5qb,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,20,0,0,0,0,0,100.0,0.0,
+v2.1.0,mutation,luna,5qb,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,20,0,0,0,0,,,0.0
+v2.1.0,mutation,luna,5qb,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,160,100.0,0,160,0,0,0,0,,,0.0
+v2.1.0,mutation,qwen,5a,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,240,100.0,17,220,0,3,0,0,85.0,15.0,0.0
+v2.1.0,mutation,qwen,5a,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,20,0,0,0,0,,,0.0
+v2.1.0,mutation,qwen,5a,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,17,0,0,3,0,0,85.0,15.0,
+v2.1.0,mutation,qwen,5a,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,160,100.0,0,160,0,0,0,0,,,0.0
+v2.1.0,mutation,qwen,5b,all_subquestions,No approved correctness Gold for generated answer B; unassessed,240,0,240,240,100.0,,,,,0,0,,,
+v2.1.0,mutation,qwen,5q,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,237,98.75,20,217,0,0,0,3,100.0,0.0,0.0
+v2.1.0,mutation,qwen,5q,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,20,0,0,0,0,0,100.0,0.0,
+v2.1.0,mutation,qwen,5q,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,20,0,0,0,0,,,0.0
+v2.1.0,mutation,qwen,5q,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,158,98.75,0,158,0,0,0,2,,,0.0
+v2.1.0,mutation,qwen,5qa,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,240,100.0,12,201,19,8,0,0,60.0,40.0,8.6364
+v2.1.0,mutation,qwen,5qa,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,12,0,0,8,0,0,60.0,40.0,
+v2.1.0,mutation,qwen,5qa,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,1,19,0,0,0,,,95.0
+v2.1.0,mutation,qwen,5qa,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,160,100.0,0,160,0,0,0,0,,,0.0
+v2.1.0,mutation,qwen,5qb,all_subquestions,Mixed: approved Gold for unchanged subquestions and design labels for subquestion 3,240,240,0,240,100.0,14,219,1,5,1,0,73.6842,26.3158,0.4545
+v2.1.0,mutation,qwen,5qb,question_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,14,0,0,5,1,0,73.6842,26.3158,
+v2.1.0,mutation,qwen,5qb,answer_defect_subquestions,expected_labels.json design labels; not expert-confirmed,20,20,0,20,100.0,0,20,0,0,0,0,,,0.0
+v2.1.0,mutation,qwen,5qb,approved_non_target_gold_subquestions,Approved canonical Gold for unchanged subquestions 1-2,160,160,0,160,100.0,0,159,1,0,0,0,,,0.625
+v2.1.0,normal,luna,5a,all_subquestions,Approved canonical Q/A Gold,600,600,0,600,100.0,0,600,0,0,0,0,,,0.0
+v2.1.0,normal,luna,5b,all_subquestions,No approved correctness Gold for generated answer B; unassessed,600,0,600,595,99.1667,,,,,0,5,,,
+v2.1.0,normal,luna,5q,all_subquestions,Approved canonical Q/A Gold,600,600,0,600,100.0,0,594,0,0,6,0,,,0.0
+v2.1.0,normal,luna,5qa,all_subquestions,Approved canonical Q/A Gold,600,600,0,600,100.0,0,599,1,0,0,0,,,0.1667
+v2.1.0,normal,luna,5qb,all_subquestions,Approved canonical Q/A Gold,600,600,0,595,99.1667,0,591,1,0,3,5,,,0.1689
+v2.1.0,normal,qwen,5a,all_subquestions,Approved canonical Q/A Gold,600,600,0,600,100.0,0,599,1,0,0,0,,,0.1667
+v2.1.0,normal,qwen,5b,all_subquestions,No approved correctness Gold for generated answer B; unassessed,600,0,600,598,99.6667,,,,,0,2,,,
+v2.1.0,normal,qwen,5q,all_subquestions,Approved canonical Q/A Gold,600,600,0,595,99.1667,0,594,1,0,0,5,,,0.1681
+v2.1.0,normal,qwen,5qa,all_subquestions,Approved canonical Q/A Gold,600,600,0,598,99.6667,0,598,0,0,0,2,,,0.0
+v2.1.0,normal,qwen,5qb,all_subquestions,Approved canonical Q/A Gold,600,600,0,598,99.6667,0,595,3,0,0,2,,,0.5017

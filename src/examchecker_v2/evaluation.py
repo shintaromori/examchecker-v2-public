@@ -16,7 +16,12 @@ from examchecker_v2.models import (
     StageInputError,
     StageOutputError,
 )
-from examchecker_v2.pipeline import ClientFactory, create_client, run_stage
+from examchecker_v2.pipeline import (
+    ClientFactory,
+    create_client,
+    run_stage,
+    start_pipeline_run,
+)
 
 FIXED_DATASET_ROOT = Path(__file__).resolve().parents[2] / "data" / "fixed"
 
@@ -517,6 +522,7 @@ def _run_stage_safely(
     stage: str,
     variant: str | None,
     client_factory: ClientFactory,
+    pipeline_run_id: str | None = None,
 ) -> dict[str, Any] | None:
     try:
         return run_stage(
@@ -525,6 +531,7 @@ def _run_stage_safely(
             stage,
             variant=variant,
             client_factory=client_factory,
+            pipeline_run_id=pipeline_run_id,
         )
     except STAGE_ERRORS as exc:
         print(
@@ -542,10 +549,20 @@ def evaluate_case(
     cloud_permission_note: str | None = None,
 ) -> dict[str, Any]:
     exam_id = _seed_case(config.database_path, case, cloud_permission_note)
+    pipeline_run_id = start_pipeline_run(
+        config,
+        exam_id,
+        selected_stages=["stage1", "stage2", "stage3", "stage4", "stage5a", "stage5b", "stage6"],
+    )
 
     def run(stage: str, variant: str | None = None) -> dict[str, Any] | None:
         result = _run_stage_safely(
-            config, exam_id, stage, variant, client_factory
+            config,
+            exam_id,
+            stage,
+            variant,
+            client_factory,
+            pipeline_run_id,
         )
         if result is None:
             return None
@@ -566,7 +583,13 @@ def evaluate_case(
         run("stage5a", "M1")
         run("stage5b")
     stage6 = run("stage6")
-    stage_runs = db.stage_runs(config.database_path, exam_id)
+    db.finish_pipeline_run(
+        config.database_path,
+        pipeline_run_id,
+        "completed" if stage6 is not None else "failed",
+        error=None if stage6 is not None else "pipeline stage execution failed",
+    )
+    stage_runs = db.stage_runs(config.database_path, exam_id, pipeline_run_id)
     stage_statuses = [
         {
             "stage": item["stage"],
@@ -580,6 +603,7 @@ def evaluate_case(
     return {
         "problem": case.code,
         "exam_id": exam_id,
+        "pipeline_run_id": pipeline_run_id,
         "stage_statuses": stage_statuses,
         "completion": stage6.get("completion") if stage6 else None,
         "execution_status": stage6.get("execution_status") if stage6 else None,

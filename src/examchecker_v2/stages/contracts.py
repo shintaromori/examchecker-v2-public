@@ -55,6 +55,68 @@ FINDINGS_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+QUESTION_REVIEW_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "subquestions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "subquestion_number": {"type": "integer"},
+                    "question_validity": {
+                        "type": "object",
+                        "properties": {
+                            "judgment": {
+                                "type": "string",
+                                "enum": ["valid", "invalid", "uncertain"],
+                            },
+                            "mathematical_reason": {"type": "string"},
+                        },
+                        "required": ["judgment", "mathematical_reason"],
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["subquestion_number", "question_validity"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["subquestions"],
+    "additionalProperties": False,
+}
+
+ANSWER_REVIEW_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "subquestions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "subquestion_number": {"type": "integer"},
+                    "answer_correctness": {
+                        "type": "object",
+                        "properties": {
+                            "judgment": {
+                                "type": "string",
+                                "enum": ["correct", "incorrect", "uncertain"],
+                            },
+                            "mathematical_reason": {"type": "string"},
+                        },
+                        "required": ["judgment", "mathematical_reason"],
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["subquestion_number", "answer_correctness"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["subquestions"],
+    "additionalProperties": False,
+}
+
 STAGE5A_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -192,6 +254,22 @@ def validate_output(
             isinstance(item, str) for item in value["findings"]
         ):
             raise StageOutputError(f"{stage} findings must be an array of strings")
+    elif stage in {"5q", "5qa", "5qb"}:
+        _validate_single_review_output(
+            value,
+            stage,
+            "question_validity",
+            {"valid", "invalid", "uncertain"},
+            expected_question_count,
+        )
+    elif stage in {"5a", "5b"}:
+        _validate_single_review_output(
+            value,
+            stage,
+            "answer_correctness",
+            {"correct", "incorrect", "uncertain"},
+            expected_question_count,
+        )
     elif stage == "stage5a":
         if set(value) != {"subquestions"} or not isinstance(
             value["subquestions"], list
@@ -282,6 +360,40 @@ def validate_output(
     else:
         raise StageOutputError(f"unknown LLM stage: {stage}")
     return value
+
+
+def _validate_single_review_output(
+    value: dict[str, Any],
+    stage: str,
+    result_key: str,
+    judgments: set[str],
+    expected_question_count: int | None,
+) -> None:
+    if set(value) != {"subquestions"} or not isinstance(value["subquestions"], list):
+        raise StageOutputError(f"{stage} output must contain only a subquestions array")
+    numbers: list[int] = []
+    for item in value["subquestions"]:
+        if not isinstance(item, dict) or set(item) != {
+            "subquestion_number",
+            result_key,
+        }:
+            raise StageOutputError(f"{stage} subquestion has an invalid shape")
+        number = item["subquestion_number"]
+        if type(number) is not int or number < 1:
+            raise StageOutputError(
+                f"{stage} subquestion_number must be a positive integer"
+            )
+        _validate_judgment(item[result_key], result_key, judgments)
+        numbers.append(number)
+    if numbers != list(range(1, len(numbers) + 1)):
+        raise StageOutputError(
+            f"{stage} subquestion numbers must be unique and sequential from 1"
+        )
+    if expected_question_count is not None and len(numbers) != expected_question_count:
+        raise StageOutputError(
+            f"{stage} returned {len(numbers)} subquestion results but "
+            f"question_count is {expected_question_count}"
+        )
 
 
 def _validate_judgment(
