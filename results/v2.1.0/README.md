@@ -16,6 +16,9 @@ Gold where applicable.
 accuracy confusion-matrix fields and TPR/FNR/FPR are blank; do not interpret
 the recognized-output rate as correctness. TPR/FNR/FPR for labeled rows use
 determinate outputs only; uncertain and missing counts remain separate.
+The ten-repetition `stable` / `other` / `incomplete` comparison for 5B follows
+the Paper 1 method and is documented in
+[`EXAMCHECKER_v2.1.0_delta.md`](../../docs/EXAMCHECKER_v2.1.0_delta.md).
 
 The original SQLite databases, individual judgments, rationales, and raw
 provider responses are not part of this public package.

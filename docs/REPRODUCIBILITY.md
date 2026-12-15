@@ -1,34 +1,5 @@
 # Reproducibility
 
-## v2.1.0 reported baseline
-
-The v2.1.0 baseline contains 640 saved Pipeline Runs: 24 normal questions and
-8 fixed Mutation cases, each repeated ten times with Qwen3.8:27b and GPT-6
-Luna. The public, aggregate-only export is
-[`results/v2.1.0/stage5_aggregate_metrics.csv`](../results/v2.1.0/stage5_aggregate_metrics.csv).
-The original SQLite databases, complete per-run decisions, rationales,
-prompts, and raw provider responses are not included. The aggregate export
-cannot recreate or rerun those requests.
-
-The reported normal-question Stage 5 FPR range is 0–0.50%. For the fixed
-Mutation labels, 5Q detected 20/20 Q-defect opportunities for both models;
-5A detected 17/20 official-answer A defects for Qwen and 20/20 for GPT-6 Luna.
-When defective A was included in 5QA, the otherwise normal Q was marked
-invalid in 19/20 trials for Qwen and 15/20 for GPT-6 Luna.
-
-Mutation subquestion-3 labels in this analysis are the existing
-`expected_labels.json` design expectations, not expert-confirmed truth.
-Unchanged subquestions use approved canonical Gold where applicable. FPR/TPR
-exclude `uncertain` and missing judgments; these are reported separately.
-Stage 5B output is retained as a descriptive result only: no approved
-correctness Gold exists for generated answer B, so 5B accuracy, TPR, FNR, and
-FPR are not evaluated. These metrics describe this fixed dataset only and do
-not guarantee general examination-review performance.
-
-Stage 6 remains deterministic and makes no LLM request. All 640 runs have
-saved Stage 6 records, but some have `partial` or `failed` execution status;
-see the release notes and aggregate summary for the distinction.
-
 ## Two different reproduction goals
 
 1. **Verify saved results:** use the public CSV exports and run
@@ -134,9 +105,9 @@ uv run --locked --group dev pytest -q tests/test_public_result_exports.py
 uv run --locked python scripts/verify_public_results.py
 ```
 
-The repository also includes the v2.0.3 source tests. The v2.0.3 base suite
-reports 170 passed and 10 skipped in this rights-limited checkout. A test is
-skipped only when a required non-public file is absent:
+The repository also includes the v2.0.3 source tests. In this rights-limited
+checkout, `uv run --locked --group dev pytest -q` reports 170 passed and 10
+skipped. A test is skipped only when a required non-public file is absent:
 the six parameterized CLI cases require the R7K-03 question and target-answer
 TeX files; the canonical-manifest test requires the manifest and all listed
 question/answer TeX files; the saved-output regression requires its index,
@@ -150,25 +121,3 @@ each original test body runs; unreadable or malformed files, hash mismatches,
 and assertion failures are not converted to skips. Running the omitted tests
 therefore remains possible when separately prepared, rights-cleared inputs
 are available.
-
-## v2.1.0 release-candidate checks
-
-The v2.1.0 release candidate was checked with:
-
-```bash
-uv run --locked --group dev pytest -q -rs
-uv run --locked --no-sync python scripts/verify_public_results.py
-```
-
-The full suite reported **177 passed, 10 skipped**. Six CLI tests were skipped
-because the non-public R7K-03 question and target-answer files are absent; four
-more were skipped because the non-public canonical manifest/input snapshots or
-saved-output regression index are absent. No replacement question or answer
-files were invented. The public result verifier completed successfully for the
-preserved v2.0.3 exports.
-
-The v2.1.0 Stage 5 aggregate CSV is a sanitized export of the existing
-640-Pipeline-Run analysis. It contains aggregate counts and rates only; it is
-not a substitute for the private run databases and cannot recreate the
-original requests. The v2.1.0 experiment databases and detailed per-run
-performance analysis were not copied into this repository.
