@@ -17,7 +17,6 @@ from examchecker_v2.evaluation import (
     configure_experiment,
     validate_experiment_config,
 )
-from examchecker_v2.stages import stage3
 from scripts.run_r7_evaluation import main
 from tests.support import require_private_data_files
 
@@ -141,14 +140,13 @@ def test_evaluator_covers_fixed_r7_r8_manifest_and_confirmed_scope_groups(
     scope_texts = {}
     for case in CASES:
         exam_id = _seed_case(app_config.database_path, case)
-        _, user_input, _, materials = stage3.build(
-            str(app_config.database_path), exam_id
+        scope_material = db.get_material(
+            app_config.database_path, exam_id, "scope"
         )
-        scope_text = user_input.split("CONFIRMED SCOPE:\n", 1)[1].split(
-            "\n\nCURRICULUM REFERENCE:", 1
-        )[0]
+        assert scope_material is not None
+        scope_text = scope_material.text()
+        assert scope_text == _scope(case)
         scope_texts[case.code] = scope_text
-        assert any(material.role == "scope" for material in materials)
         assert "未確認" not in scope_text
         assert "数学Ⅰの「データの分析」は出題範囲に含む。" in scope_text
         assert "数学B「統計的な推測」" in scope_text
@@ -273,8 +271,8 @@ def test_r7_runner_requires_canonical_answer_without_old_source_fallback(
 @pytest.mark.parametrize(
     ("max_cloud_calls", "max_cloud_cost_usd", "expected_error"),
     [
-        (4, 0.25, "8 nominal calls for direct"),
-        (8, 0.01, "Cloud cost limit is below the conservative nominal reservation"),
+        (8, 0.25, "10 nominal calls for direct"),
+        (10, 0.01, "Cloud cost limit is below the conservative nominal reservation"),
     ],
 )
 def test_openai_budget_preflight_scales_with_selected_problems(

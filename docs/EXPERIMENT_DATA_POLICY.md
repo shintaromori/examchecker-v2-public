@@ -32,6 +32,10 @@ review-state fields, is not copied or changed.
 |---|---|---|
 | v2.0.3 application source, prompts, schemas, integrity checks, Stage 6, tests, configuration | Yes | Retained as the Paper 1 reference baseline. |
 | v2.1.0 implementation and documentation delta | Yes | Incremental source/configuration, tests, change guide, and release notes; existing baseline documents and Paper 1 are retained. |
+| v2.2.0 application source and documentation | Yes | High-school-mathematics profile and split Stage 3 code; no experiment assets or raw evaluation records. |
+| v2.2.0 shared curriculum manifest, Gold, D8, and SCOPE assets | No | These shared research assets are not redistributed with the application release. |
+| v2.2.0 final evaluation databases, provider requests/responses, and run logs | No | The release notes contain aggregate summaries only; raw records remain outside the public repository. |
+| v2.2.0 final evaluation counts | Yes, aggregate only | Model-level completion/verdict counts appear in the release notes; no per-run identifiers or free-text outputs are included. |
 | v2.1.0 Stage 5 aggregate | Yes, sanitized CSV | Aggregate counts only; no raw database, per-run IDs, or free-text outputs. |
 | Experiment and statistical-analysis source code | Selected source files | Code is included without the associated private databases or raw result payloads. |
 | Normal-problem identifiers and official PDF references | Yes | Identifiers, page/problem numbers, and university URLs only. |

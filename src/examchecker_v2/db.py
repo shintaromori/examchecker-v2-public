@@ -571,7 +571,12 @@ def pipeline_runs(path: str | Path, condition_id: str) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def ensure_legacy_pipeline_run(path: str | Path, exam_id: str, mode: str) -> str:
+def ensure_legacy_pipeline_run(
+    path: str | Path,
+    exam_id: str,
+    mode: str,
+    condition_metadata: dict[str, Any] | None = None,
+) -> str:
     """Return the open compatibility Run used by the legacy stage API."""
     with connection(path) as conn:
         row = conn.execute(
@@ -591,6 +596,8 @@ def ensure_legacy_pipeline_run(path: str | Path, exam_id: str, mode: str) -> str
             "materials": latest_material_ids(path, exam_id),
             "legacy_entrypoint": True,
         }
+        if condition_metadata is not None:
+            spec.update(condition_metadata)
         condition_id = create_condition(path, exam_id, spec)
         pipeline_run_id = create_pipeline_run(path, condition_id)
     else:

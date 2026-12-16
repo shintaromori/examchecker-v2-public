@@ -67,7 +67,7 @@ def _user_input(request_json: str) -> str:
                 ("stage5b", None),
                 ("stage6", None),
             ],
-            7,
+            8,
         ),
         (
             "standard",
@@ -82,7 +82,7 @@ def _user_input(request_json: str) -> str:
                 ("stage5b", None),
                 ("stage6", None),
             ],
-            7,
+            8,
         ),
         (
             "direct",
@@ -94,7 +94,7 @@ def _user_input(request_json: str) -> str:
                 ("stage5a", "M0"),
                 ("stage6", None),
             ],
-            4,
+            5,
         ),
         (
             "direct",
@@ -106,7 +106,7 @@ def _user_input(request_json: str) -> str:
                 ("stage5a", "M0"),
                 ("stage6", None),
             ],
-            4,
+            5,
         ),
     ],
 )
@@ -187,13 +187,28 @@ def test_official_cli_runs_all_mode_provider_combinations_offline(
         runs = connection.execute(
             """
             SELECT id, stage, variant, status, input_material_ids_json, output_json
-            FROM stage_runs WHERE exam_id=? ORDER BY created_at, id
+            FROM stage_runs
+            WHERE exam_id=? AND stage NOT IN ('stage3_scope', 'stage3_d8')
+            ORDER BY created_at, id
+            """,
+            (exam_id,),
+        ).fetchall()
+        subcall_stages = connection.execute(
+            """
+            SELECT stage FROM stage_runs
+            WHERE exam_id=? AND stage IN ('stage3_scope', 'stage3_d8')
+            ORDER BY stage
             """,
             (exam_id,),
         ).fetchall()
         calls = connection.execute(
             """
-            SELECT stage_runs.stage, stage_runs.variant, llm_calls.provider,
+            SELECT CASE
+                       WHEN stage_runs.stage IN ('stage3_scope', 'stage3_d8')
+                       THEN 'stage3'
+                       ELSE stage_runs.stage
+                   END,
+                   stage_runs.variant, llm_calls.provider,
                    llm_calls.model, llm_calls.reasoning_json, llm_calls.status,
                    llm_calls.request_json
             FROM llm_calls JOIN stage_runs ON stage_runs.id=llm_calls.stage_run_id
@@ -208,6 +223,7 @@ def test_official_cli_runs_all_mode_provider_combinations_offline(
     assert schema_version == 5
     assert app_id == (0x45584431 if mode == "direct" else 0x45585331)
     assert [(row[1], row[2]) for row in runs] == expected_stages
+    assert [row[0] for row in subcall_stages] == ["stage3_d8", "stage3_scope"]
     assert len(calls) == expected_calls
     assert all(row[5] == "completed" for row in calls)
     assert all(row[3] == ("gpt-6-luna" if provider == "openai" else "qwen3.8:27b") for row in calls)
@@ -254,17 +270,22 @@ def test_official_cli_runs_all_mode_provider_combinations_offline(
             assert call[4] == '"on"'
             assert request_record["applied_settings"]["provider"] == "ollama"
             assert body["options"]["num_predict"] == expected_output_limit
-        if call[1] == "stage3":
-            if b_text is None:
-                assert "[not supplied]" in request_text
+        if call[0] == "stage3":
+            if "CONFIRMED SCOPE (verbatim):" in request_text:
+                assert "D8 REFERENCE" not in request_text
+                assert b_text is None or b_text not in request_text
             else:
-                assert b_text in request_text
-        elif call[1] == "stage5a" and call[2] == "M0":
+                assert "CONFIRMED SCOPE" not in request_text
+                if b_text is None:
+                    assert "[not supplied]" in request_text
+                else:
+                    assert b_text in request_text
+        elif call[0] == "stage5a" and call[1] == "M0":
             assert b_text is None or b_text not in request_text
-        elif call[1] == "stage5a" and call[2] == "M1":
+        elif call[0] == "stage5a" and call[1] == "M1":
             assert b_text is not None
             assert b_text in request_text
-        elif call[1] == "stage5b":
+        elif call[0] == "stage5b":
             assert b_text is not None
             assert b_text in request_text
 
@@ -317,6 +338,13 @@ def test_official_cli_preserves_stage_specific_mixed_provider_settings(
             stage_name = line[len("[stages.") : -1]
         if line == 'mode = "standard"':
             line = f'mode = "{mode}"'
+        elif line.startswith("manifest = "):
+            manifest_path = (
+                project_root.parent
+                / "exammaker-curriculum-benchmark"
+                / "data/shared/curriculum/high_school_math.json"
+            ).resolve()
+            line = f'manifest = "{manifest_path}"'
         elif line == "max_calls = 0":
             line = "max_calls = 6"
         elif line == "max_cost_usd = 0.0":
@@ -396,7 +424,8 @@ def test_official_cli_preserves_stage_specific_mixed_provider_settings(
         expected_calls.append(("stage2", "ollama", "qwen3.8:27b"))
     expected_calls.extend(
         [
-            ("stage3", "openai", "gpt-6-luna"),
+            ("stage3_scope", "openai", "gpt-6-luna"),
+            ("stage3_d8", "openai", "gpt-6-luna"),
             ("stage4", "ollama", "qwen3.8:27b"),
             ("stage5a", "openai", "gpt-6-luna"),
         ]
@@ -446,7 +475,7 @@ def test_cli_rejects_cloud_budget_below_minimum_before_database_creation(
         ]
     )
 
-    with pytest.raises(ValueError, match="4 nominal calls"):
+    with pytest.raises(ValueError, match="5 nominal calls"):
         cli.run_command(
             args,
             client_factory=lambda config, settings: FakeOpenAIClient(

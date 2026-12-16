@@ -197,6 +197,8 @@ def validate_output(
     stage: str,
     value: Any,
     expected_question_count: int | None = None,
+    *,
+    additional_stage3_fields: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise StageOutputError(f"{stage} output must be a JSON object")
@@ -220,7 +222,12 @@ def validate_output(
         if not present and answer is not None:
             raise StageOutputError("answer_text must be null when answer_present is false")
     elif stage == "stage3":
-        if set(value) != {"verdict", "findings"}:
+        expected_fields = {
+            "verdict",
+            "findings",
+            *additional_stage3_fields,
+        }
+        if set(value) != expected_fields:
             raise StageOutputError("stage3 output has unexpected or missing fields")
         if not isinstance(value["verdict"], str) or value["verdict"] not in {
             "pass",

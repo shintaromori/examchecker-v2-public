@@ -1,6 +1,10 @@
 [pipeline]
 mode = "standard"
 
+[curriculum]
+profile = "high_school_math"
+manifest = "../exammaker-curriculum-benchmark/data/shared/curriculum/high_school_math.json"
+
 [database]
 path = "data/examchecker-v2.sqlite3"
 
@@ -42,7 +46,7 @@ provider = "ollama"
 model = "qwen3.8:27b"
 reasoning = "on"
 temperature = 1
-max_input_tokens = 32768
+max_input_tokens = 65536
 max_output_tokens = 12288
 structured_output = "json_schema"
 

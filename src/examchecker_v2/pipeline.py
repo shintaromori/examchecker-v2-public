@@ -19,12 +19,15 @@ from examchecker_v2.models import (
     BudgetError,
     LLMRequest,
     LLMResult,
+    Material,
     ProviderError,
     ProviderResponseStorageError,
     StageInputError,
     StageOutputError,
 )
 from examchecker_v2.providers import LLMClient, create_client
+from examchecker_v2.profiles import load_stage3_profile
+from examchecker_v2.profiles.contracts import Stage3Profile
 from examchecker_v2.stages import stage1, stage2, stage3, stage4, stage5, stage5a, stage5b
 from examchecker_v2.stages.contracts import validate_output
 from examchecker_v2.stages.output_instructions import build_system_prompt
@@ -47,6 +50,63 @@ BUILDERS: dict[str, Callable] = {
     "stage4": stage4.build,
     "stage5b": stage5b.build,
 }
+
+
+def _curriculum_condition_metadata(
+    config: AppConfig,
+    exam_id: str,
+    *,
+    require_stage3_inputs: bool,
+) -> tuple[Stage3Profile | None, dict[str, Any] | None]:
+    configured = (
+        config.curriculum_profile is not None
+        or config.curriculum_manifest_path is not None
+    )
+    if not configured and not require_stage3_inputs:
+        return None, None
+
+    profile = load_stage3_profile(
+        config.curriculum_profile,
+        config.curriculum_manifest_path,
+    )
+    if require_stage3_inputs:
+        metadata = stage3.preflight(
+            str(config.database_path),
+            exam_id,
+            profile,
+        )
+    else:
+        try:
+            scope = db.get_material(
+                config.database_path, exam_id, "scope", required=False
+            )
+        except (KeyError, RuntimeError, ValueError) as exc:
+            raise StageInputError(str(exc)) from exc
+        metadata = profile.condition_metadata(
+            scope.sha256 if scope is not None else None
+        )
+    return profile, {"curriculum": metadata}
+
+
+def _validate_stage3_condition(
+    config: AppConfig,
+    pipeline_run_id: str,
+    expected_metadata: dict[str, Any],
+) -> None:
+    try:
+        run = db.pipeline_run(config.database_path, pipeline_run_id)
+        condition = db.get_condition(config.database_path, run["condition_id"])
+        spec = json.loads(condition["spec_json"])
+    except (KeyError, json.JSONDecodeError) as exc:
+        raise StageInputError(
+            f"unable to validate Pipeline Run curriculum metadata: {exc}"
+        ) from exc
+    if not isinstance(spec, dict) or spec.get("curriculum") != expected_metadata:
+        raise StageInputError(
+            "Pipeline Run Condition does not match the configured D8, curriculum "
+            "profile, and SCOPE; start a new Pipeline Run after registering inputs"
+        )
+
 
 MAX_PROVIDER_ATTEMPTS = 3
 MAX_STAGE5_ALIGNMENT_ATTEMPTS = 3
@@ -195,7 +255,32 @@ def _cost_reservation(
     return reserved
 
 
-def _input_token_upper_bound(request_json: str) -> int:
+def _input_token_upper_bound(
+    request_json: str, *, stage: str | None = None
+) -> int:
+    request = json.loads(request_json)
+    applied_settings = request.get("applied_settings")
+    body = request.get("body")
+    messages = body.get("messages") if isinstance(body, dict) else None
+    if (
+        stage == "stage3"
+        and isinstance(applied_settings, dict)
+        and applied_settings.get("provider") == "ollama"
+        and applied_settings.get("model") == "qwen3.8:27b"
+        and isinstance(messages, list)
+        and messages
+        and all(
+            isinstance(message, dict)
+            and isinstance(message.get("content"), str)
+            for message in messages
+        )
+    ):
+        prompt_bytes = sum(
+            len(message["content"].encode("utf-8")) for message in messages
+        )
+        # Calibrated against stored Qwen Stage 3 input_tokens; the margin
+        # covers chat-template tokens. Unknown request shapes stay byte-bounded.
+        return (3 * prompt_bytes + 3) // 4 + 1024
     return len(request_json.encode("utf-8")) + 1024
 
 
@@ -370,6 +455,12 @@ def start_pipeline_run(
 ) -> str:
     """Create an immutable execution condition and one Pipeline Run."""
     db.initialize(config.database_path, config.pipeline_mode)
+    selected = selected_stages or []
+    _, condition_metadata = _curriculum_condition_metadata(
+        config,
+        exam_id,
+        require_stage3_inputs="stage3" in selected,
+    )
     stage_settings = {
         name: asdict(settings) for name, settings in sorted(config.stages.items())
     }
@@ -379,9 +470,11 @@ def start_pipeline_run(
     spec = {
         "materials": material_ids,
         "mode": config.pipeline_mode,
-        "stages": selected_stages or [],
+        "stages": selected,
         "stage_settings": stage_settings,
     }
+    if condition_metadata is not None:
+        spec.update(condition_metadata)
     condition_id = db.create_condition(config.database_path, exam_id, spec)
     return db.create_pipeline_run(
         config.database_path, condition_id, repetition=repetition
@@ -394,7 +487,7 @@ def run_pipeline(
     repetition: int | None = None,
     client_factory: ClientFactory = create_client,
 ) -> dict[str, Any]:
-    """Run the v2.1 pipeline and retain partial B-dependent execution states."""
+    """Run a versioned Pipeline Run and retain partial B-dependent states."""
     selected_stages = ["stage1", "stage3", "stage4", "5Q", "5QA", "5A", "stage6"]
     if config.pipeline_mode == "standard":
         selected_stages.insert(1, "stage2")
@@ -452,22 +545,77 @@ def run_stage(
     variant: str | None = None,
     client_factory: ClientFactory = create_client,
     pipeline_run_id: str | None = None,
+    *,
+    _stage3_subcall_role: stage3.Stage3CallRole | None = None,
+    _stage3_parent_run_id: str | None = None,
 ) -> dict[str, Any]:
     stage_name = (
         stage.lower()
         if stage in {"5A", "5B"}
         else normalize_stage(stage)
     )
+    if _stage3_subcall_role not in {None, "scope", "d8"}:
+        raise ValueError(f"unsupported Stage 3 subcall role: {_stage3_subcall_role}")
+    if _stage3_subcall_role is not None and stage_name != "stage3":
+        raise ValueError("Stage 3 subcall roles are only valid for stage3")
+    if (_stage3_subcall_role is None) != (_stage3_parent_run_id is None):
+        raise ValueError("Stage 3 subcalls require a role and parent Stage Run ID")
     db.initialize(config.database_path, config.pipeline_mode)
+    if stage_name == "stage6":
+        stage3_profile, condition_metadata = None, None
+    else:
+        stage3_profile, condition_metadata = _curriculum_condition_metadata(
+            config,
+            exam_id,
+            require_stage3_inputs=stage_name == "stage3",
+        )
     if pipeline_run_id is None:
         pipeline_run_id = db.ensure_legacy_pipeline_run(
-            config.database_path, exam_id, config.pipeline_mode
+            config.database_path,
+            exam_id,
+            config.pipeline_mode,
+            condition_metadata=condition_metadata,
+        )
+    if stage_name == "stage3":
+        if stage3_profile is None or condition_metadata is None:
+            raise StageInputError("Stage 3 requires a configured curriculum profile")
+        _validate_stage3_condition(
+            config,
+            pipeline_run_id,
+            condition_metadata["curriculum"],
         )
     if config.pipeline_mode == "direct" and (
         stage_name in {"stage2", "stage5b", "5qb", "5b"}
         or (stage_name == "stage5a" and variant == "M1")
     ):
         raise StageInputError(f"{stage_name} is unavailable in direct mode")
+    if stage_name == "stage3" and _stage3_subcall_role is None:
+        if variant is not None:
+            run_id = db.create_stage_run(
+                config.database_path,
+                exam_id,
+                stage_name,
+                None,
+                [],
+                pipeline_run_id,
+            )
+            db.finish_stage_run(
+                config.database_path,
+                run_id,
+                "failed",
+                error="stage3 does not accept a variant",
+                duration_ms=0,
+            )
+            raise StageInputError("stage3 does not accept a variant")
+        if stage3_profile is None:
+            raise StageInputError("Stage 3 requires a configured curriculum profile")
+        return _run_stage3_split(
+            config,
+            exam_id,
+            stage3_profile,
+            pipeline_run_id,
+            client_factory,
+        )
     if stage_name == "stage6":
         if variant is not None:
             raise StageInputError("stage6 does not accept a variant")
@@ -486,11 +634,18 @@ def run_stage(
         )
         return {"stage_run_id": run_id, "output": report}
 
-    actual_variant = (variant or "M0") if stage_name == "stage5a" else None
+    actual_variant = _stage3_parent_run_id
+    if actual_variant is None and stage_name == "stage5a":
+        actual_variant = variant or "M0"
+    record_stage_name = (
+        f"stage3_{_stage3_subcall_role}"
+        if _stage3_subcall_role is not None
+        else stage_name
+    )
     run_id = db.create_stage_run(
         config.database_path,
         exam_id,
-        stage_name,
+        record_stage_name,
         actual_variant,
         [],
         pipeline_run_id,
@@ -556,7 +711,20 @@ def run_stage(
             raise StageInputError(f"{stage_name} does not accept a variant")
         stage_settings_name = stage_name
         try:
-            if stage_name == "stage5b":
+            if stage_name == "stage3":
+                if stage3_profile is None:
+                    raise StageInputError(
+                        "Stage 3 requires a configured curriculum profile"
+                    )
+                system, user, schema, materials = stage3.build(
+                    str(config.database_path),
+                    exam_id,
+                    stage3_profile,
+                    config.pipeline_mode,
+                    pipeline_run_id,
+                    call_role=_stage3_subcall_role or "scope",
+                )
+            elif stage_name == "stage5b":
                 system, user, schema, materials = BUILDERS[stage_name](
                     str(config.database_path), exam_id, pipeline_run_id
                 )
@@ -734,12 +902,41 @@ def run_stage(
                 "appearing exactly once."
             )
         if previous_quality_error is not None:
-            retry_instructions.append(
-                "Previous structured output failed an output-integrity check: "
-                f"{previous_quality_error}. Regenerate the complete JSON output "
-                "from the same inputs. Do not copy the previous output or change "
-                "a mathematical conclusion to repair its formatting."
-            )
+            if stage_name == "stage3":
+                if _stage3_subcall_role == "d8":
+                    retry_instructions.append(
+                        "The previous Stage 3 D8 classification JSON failed its "
+                        "profile output contract: "
+                        f"{previous_quality_error}. Correct the classification "
+                        "fields only: use an object for each supplied answer, null "
+                        "only for an answer that was not supplied, set abstain "
+                        "true exactly when subject_unit_labels is empty, and set "
+                        "it false when labels are present. Do not return a SCOPE "
+                        "verdict or findings."
+                    )
+                elif _stage3_subcall_role == "scope":
+                    retry_instructions.append(
+                        "The previous Stage 3 SCOPE JSON failed its output "
+                        f"contract: {previous_quality_error}. Correct only the "
+                        "question/target-answer findings and question verdict. "
+                        "The verdict describes Q only; an out-of-scope method in A "
+                        "must remain a target_answer finding and must not change "
+                        "Q's verdict. Do not add mathematical-correctness findings."
+                    )
+                else:
+                    retry_instructions.append(
+                        "The previous Stage 3 JSON failed its profile output "
+                        f"contract: {previous_quality_error}. Correct the "
+                        "structured fields for all supplied answers while "
+                        "preserving the scope assessment."
+                    )
+            else:
+                retry_instructions.append(
+                    "Previous structured output failed an output-integrity check: "
+                    f"{previous_quality_error}. Regenerate the complete JSON output "
+                    "from the same inputs. Do not copy the previous output or change "
+                    "a mathematical conclusion to repair its formatting."
+                )
         if retry_instructions:
             current_request = replace(
                 request,
@@ -751,7 +948,10 @@ def run_stage(
             )
         request_json = client.request_json(current_request)
         try:
-            if _input_token_upper_bound(request_json) > settings.max_input_tokens:
+            if (
+                _input_token_upper_bound(request_json, stage=stage)
+                > settings.max_input_tokens
+            ):
                 raise BudgetError(
                     "conservative input token bound exceeds the configured model limit"
                 )
@@ -1014,7 +1214,7 @@ def run_stage(
                 issues,
                 stage_run_id=run_id,
                 llm_call_id=call_id,
-                stage=stage_name,
+                stage=record_stage_name,
                 variant=actual_variant,
                 output_attempt=output_attempt,
                 raw_hash=raw_hash,
@@ -1227,11 +1427,54 @@ def run_stage(
             raise StageOutputError(message)
 
         try:
-            output = validate_output(
-                stage_name,
-                raw_output,
-                expected_question_count=expected_question_count,
-            )
+            available_answer_roles = {material.role for material in materials}
+            if stage_name == "stage3" and _stage3_subcall_role == "d8":
+                if (
+                    not isinstance(raw_output, dict)
+                    or set(raw_output) != {"curriculum_classification"}
+                ):
+                    raise StageOutputError(
+                        "stage3 D8 call must return only curriculum_classification"
+                    )
+                if stage3_profile is None:
+                    raise StageOutputError(
+                        "Stage 3 D8 output cannot be validated without its profile"
+                    )
+                stage3_profile.validate_output(
+                    raw_output,
+                    available_answer_roles,
+                )
+                output = raw_output
+            else:
+                output = validate_output(
+                    stage_name,
+                    raw_output,
+                    expected_question_count=expected_question_count,
+                    additional_stage3_fields=(
+                        stage3_profile.additional_output_fields
+                        if stage_name == "stage3"
+                        and _stage3_subcall_role is None
+                        and stage3_profile is not None
+                        else frozenset()
+                    ),
+                )
+                if stage_name == "stage3" and _stage3_subcall_role == "scope":
+                    if any(
+                        finding["role"] == "independent_answer"
+                        for finding in output["findings"]
+                    ):
+                        raise StageOutputError(
+                            "stage3 SCOPE call cannot return an independent_answer finding"
+                        )
+                elif stage_name == "stage3" and _stage3_subcall_role is None:
+                    if stage3_profile is None:
+                        raise StageOutputError(
+                            "Stage 3 output cannot be validated without its profile"
+                        )
+                    stage3_profile.validate_output(
+                        output,
+                        available_answer_roles,
+                    )
         except StageOutputError as exc:
             contract_issue = OutputIssue(
                 level=None,
@@ -1240,10 +1483,15 @@ def run_stage(
                 message=str(exc),
             )
             persist_validation_events([*output_issues, contract_issue])
+            rejected_call_status = (
+                "failed"
+                if stage_name == "stage3" and actual_cost is not None
+                else call_status
+            )
             db.finish_llm_call(
                 config.database_path,
                 call_id,
-                call_status,
+                rejected_call_status,
                 result.response_json,
                 result.input_tokens,
                 result.output_tokens,
@@ -1251,15 +1499,23 @@ def run_stage(
                 result.duration_ms,
                 str(exc),
             )
+            if stage_name == "stage3" and output_attempt < max_output_attempts:
+                previous_quality_error = str(exc)
+                continue
+            error_message = str(exc)
+            if stage_name == "stage3":
+                error_message = (
+                    f"{error_message}; failed after {output_attempt} output attempts"
+                )
             db.finish_stage_run(
                 config.database_path,
                 run_id,
                 "failed",
-                error=str(exc),
+                error=error_message,
                 duration_ms=round((time.perf_counter() - started) * 1000),
             )
             raise StageOutputError(
-                f"{stage_name} returned invalid JSON output: {exc}"
+                f"{stage_name} returned invalid JSON output: {error_message}"
             ) from exc
 
         persist_validation_events(output_issues, accepted=True)
@@ -1293,6 +1549,149 @@ def run_stage(
         return {"stage_run_id": run_id, "output": output}
 
     raise RuntimeError("Stage output retry loop exited without a result")
+
+
+def _run_stage3_split(
+    config: AppConfig,
+    exam_id: str,
+    profile: Stage3Profile,
+    pipeline_run_id: str,
+    client_factory: ClientFactory,
+) -> dict[str, Any]:
+    parent_run_id = db.create_stage_run(
+        config.database_path,
+        exam_id,
+        "stage3",
+        None,
+        [],
+        pipeline_run_id,
+    )
+    started = time.perf_counter()
+    parent_finalized = False
+    partial_output: dict[str, Any] = {}
+    try:
+        subcall_roles = stage3.STAGE3_CALL_ROLES
+        try:
+            parent_materials = stage3.input_materials(
+                str(config.database_path),
+                exam_id,
+                profile,
+                config.pipeline_mode,
+                pipeline_run_id,
+            )
+            db.set_stage_inputs(
+                config.database_path,
+                parent_run_id,
+                [material.id for material in parent_materials],
+            )
+            db.link_stage_run_warnings(
+                config.database_path,
+                parent_run_id,
+                [material.id for material in parent_materials],
+            )
+        except (AuditPersistenceError, StageInputError, StageOutputError) as exc:
+            db.finish_stage_run(
+                config.database_path,
+                parent_run_id,
+                "failed",
+                error=str(exc),
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            parent_finalized = True
+            raise
+
+        subcall_outputs: dict[str, dict[str, Any]] = {}
+        subcall_errors: dict[str, Exception] = {}
+        for role in subcall_roles:
+            try:
+                result = run_stage(
+                    config,
+                    exam_id,
+                    "stage3",
+                    client_factory=client_factory,
+                    pipeline_run_id=pipeline_run_id,
+                    _stage3_subcall_role=role,
+                    _stage3_parent_run_id=parent_run_id,
+                )
+            except (
+                AuditPersistenceError,
+                BudgetError,
+                ProviderError,
+                StageInputError,
+                StageOutputError,
+                ValueError,
+            ) as exc:
+                subcall_errors[role] = exc
+            else:
+                subcall_outputs[role] = result["output"]
+
+        scope_output = subcall_outputs.get("scope")
+        if scope_output is not None:
+            partial_output["findings"] = scope_output["findings"]
+            partial_output["verdict"] = scope_output["verdict"]
+        d8_output = subcall_outputs.get("d8")
+        if d8_output is not None:
+            partial_output["curriculum_classification"] = d8_output[
+                "curriculum_classification"
+            ]
+
+        if subcall_errors:
+            error = "; ".join(
+                f"{role} call failed: {exc}"
+                for role, exc in subcall_errors.items()
+            )
+            db.finish_stage_run(
+                config.database_path,
+                parent_run_id,
+                "failed",
+                output=partial_output or None,
+                error=error,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            parent_finalized = True
+            raise next(iter(subcall_errors.values()))
+
+        try:
+            output = validate_output(
+                "stage3",
+                partial_output,
+                additional_stage3_fields=profile.additional_output_fields,
+            )
+            profile.validate_output(
+                output,
+                {material.role for material in parent_materials},
+            )
+        except StageOutputError as exc:
+            db.finish_stage_run(
+                config.database_path,
+                parent_run_id,
+                "failed",
+                output=partial_output or None,
+                error=str(exc),
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            parent_finalized = True
+            raise
+
+        db.finish_stage_run(
+            config.database_path,
+            parent_run_id,
+            "completed",
+            output=output,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
+        parent_finalized = True
+        return {"stage_run_id": parent_run_id, "output": output}
+    finally:
+        if not parent_finalized:
+            db.finish_stage_run(
+                config.database_path,
+                parent_run_id,
+                "failed",
+                output=partial_output or None,
+                error="Stage 3 split-call orchestration ended before completion",
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
 
 
 def compare_m0_m1(

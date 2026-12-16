@@ -6,11 +6,14 @@ entrance-examination questions and target answers using large language models
 validates structured responses, and aggregates stage results in SQLite.
 
 v2.0.3 remains the Paper 1 reference, based on source commit
-`52ef19f3482ff284ebcd5bdcfd900766ac80b8c8`. v2.1.0 is a separate incremental
-release; it does not change the Paper 1 PDF or the existing baseline results.
-For v2.1.0 implementation differences, experiment comparisons, and new-run
-instructions, see the [delta guide](docs/EXAMCHECKER_v2.1.0_delta.md) and
+`52ef19f3482ff284ebcd5bdcfd900766ac80b8c8`. v2.1.0 and v2.2.0 are incremental
+releases; the Paper 1 PDF and existing baseline results are retained. For
+v2.1.0 implementation differences, see the
+[v2.1.0 delta guide](docs/EXAMCHECKER_v2.1.0_delta.md) and
 [release notes](docs/releases/EXAMCHECKER_v2.1.0_release_notes_20261215.md).
+For the high-school-mathematics D8 profile and split Stage 3 behavior, see the
+[v2.2.0 delta guide](docs/EXAMCHECKER_v2.2.0_delta.md) and
+[release notes](docs/releases/EXAMCHECKER_v2.2.0_release_notes_20261217.md).
 The GitHub repository is
 <https://github.com/shintaromori/examchecker-v2-public>. All rights are
 reserved; this repository grants no reuse license.
@@ -21,6 +24,8 @@ reserved; this repository grants no reuse license.
 > requests/responses, and free-text model rationales are not included. The
 > included Japanese paper quotes exam statements; the authors confirmed those
 > quotations for inclusion.
+> The v2.2.0 release adds application code and documentation only; shared D8
+> and SCOPE assets and all v2.2.0 run databases/responses remain excluded.
 > See [Data policy](docs/EXPERIMENT_DATA_POLICY.md) and
 > [Publication decisions](docs/PUBLICATION_CANDIDATES.md).
 

@@ -42,6 +42,28 @@ def load_config(path: str | Path) -> AppConfig:
     if not isinstance(pipeline_mode, str) or pipeline_mode not in PIPELINE_MODES:
         raise ValueError("pipeline.mode must be standard or direct")
 
+    curriculum_config = raw.get("curriculum", {})
+    if not isinstance(curriculum_config, dict):
+        raise ValueError("[curriculum] must be a table")
+    curriculum_profile = curriculum_config.get("profile")
+    curriculum_manifest_value = curriculum_config.get("manifest")
+    if curriculum_profile is None and curriculum_manifest_value is None:
+        curriculum_manifest_path = None
+    else:
+        if curriculum_profile != "high_school_math":
+            raise ValueError("curriculum.profile must be high_school_math")
+        if (
+            not isinstance(curriculum_manifest_value, str)
+            or not curriculum_manifest_value.strip()
+        ):
+            raise ValueError("curriculum.manifest must be a non-empty path")
+        curriculum_manifest_path = Path(
+            curriculum_manifest_value
+        ).expanduser()
+        if not curriculum_manifest_path.is_absolute():
+            curriculum_manifest_path = config_path.parent / curriculum_manifest_path
+        curriculum_manifest_path = curriculum_manifest_path.resolve()
+
     provider_config = raw.get("providers", {})
     ollama = provider_config.get("ollama", {})
     openai = provider_config.get("openai", {})
@@ -190,4 +212,6 @@ def load_config(path: str | Path) -> AppConfig:
         max_cloud_cost_usd=float(max_cloud_cost_usd),
         stages=stages,
         pipeline_mode=pipeline_mode,
+        curriculum_profile=curriculum_profile,
+        curriculum_manifest_path=curriculum_manifest_path,
     )

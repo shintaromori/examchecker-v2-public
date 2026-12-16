@@ -22,19 +22,9 @@ from examchecker_v2.pipeline import (
     run_stage,
     start_pipeline_run,
 )
+from examchecker_v2.stages.stage3 import STAGE3_CALL_ROLES
 
 FIXED_DATASET_ROOT = Path(__file__).resolve().parents[2] / "data" / "fixed"
-
-CURRICULUM_REFERENCE = """\
-参照資料: 文部科学省「高等学校学習指導要領解説 数学編 理数編」。
-公式の科目・主な単元:
-数学I: 数と式、図形と計量、二次関数、データの分析。
-数学II: いろいろな式、図形と方程式、指数関数・対数関数、三角関数、微分・積分の考え。
-数学III: 極限、微分法、積分法。
-数学A: 図形の性質、場合の数と確率、数学と人間の活動。
-数学B: 数列、統計的な推測、数学と社会生活。
-数学C: ベクトル、平面上の曲線と複素数平面、数学的な表現の工夫。
-"""
 
 OLLAMA_SAMPLE_MODELS = {
     "qwen3.8:27b",
@@ -357,12 +347,17 @@ def validate_experiment_config(
     if not cloud_permission_note or not cloud_permission_note.strip():
         raise ValueError("OpenAI runs require a Cloud permission note")
     nominal_call_counts = (
-        {"stage1": 1, "stage3": 1, "stage4": 1, "stage5a": 1}
+        {
+            "stage1": 1,
+            "stage3": len(STAGE3_CALL_ROLES),
+            "stage4": 1,
+            "stage5a": 1,
+        }
         if config.pipeline_mode == "direct"
         else {
             "stage1": 1,
             "stage2": 1,
-            "stage3": 1,
+            "stage3": len(STAGE3_CALL_ROLES),
             "stage4": 1,
             "stage5a": 2,
             "stage5b": 1,
@@ -505,14 +500,6 @@ def _seed_case(
         "text/plain; charset=utf-8",
         _scope(case).encode("utf-8"),
     )
-    db.add_material(
-        database_path,
-        exam_id,
-        "curriculum",
-        "high_school_mathematics_curriculum.txt",
-        "text/plain; charset=utf-8",
-        CURRICULUM_REFERENCE.encode("utf-8"),
-    )
     return exam_id
 
 
@@ -599,6 +586,7 @@ def evaluate_case(
             "error": item["error"],
         }
         for item in stage_runs
+        if item["stage"] not in {"stage3_scope", "stage3_d8"}
     ]
     return {
         "problem": case.code,

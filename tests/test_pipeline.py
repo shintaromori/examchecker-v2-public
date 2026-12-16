@@ -26,15 +26,61 @@ from examchecker_v2.models import (
 )
 from examchecker_v2.pipeline import (
     _cost_reservation,
+    _input_token_upper_bound,
     _is_retryable_provider_error,
     _retry_delay_seconds,
     compare_m0_m1,
     run_stage,
 )
+from examchecker_v2.profiles import load_stage3_profile
 from examchecker_v2.stages import stage1
 from examchecker_v2.stages.stage6 import render_markdown
 from examchecker_v2.stages.output_instructions import build_system_prompt
 from tests.support import FakeClient
+
+
+def test_qwen_stage3_input_bound_uses_prompt_text_not_json_schema_bytes() -> None:
+    request = {
+        "applied_settings": {
+            "provider": "ollama",
+            "model": "qwen3.8:27b",
+        },
+        "body": {
+            "messages": [
+                {"role": "system", "content": "数学の範囲を確認する。"},
+                {"role": "user", "content": "Q と A を確認する。"},
+            ],
+            "format": {"schema": "x" * 10_000},
+        },
+    }
+    request_json = json.dumps(request, ensure_ascii=False)
+    prompt_bytes = sum(
+        len(message["content"].encode("utf-8"))
+        for message in request["body"]["messages"]
+    )
+
+    assert _input_token_upper_bound(request_json, stage="stage3") == (
+        (3 * prompt_bytes + 3) // 4 + 1024
+    )
+    assert _input_token_upper_bound(request_json, stage="stage3") < (
+        len(request_json.encode("utf-8")) + 1024
+    )
+
+
+def test_input_bound_keeps_full_json_guard_for_other_stages() -> None:
+    request_json = json.dumps(
+        {
+            "applied_settings": {
+                "provider": "ollama",
+                "model": "qwen3.8:27b",
+            },
+            "body": {"messages": [{"role": "user", "content": "Q"}]},
+        }
+    )
+
+    assert _input_token_upper_bound(request_json, stage="stage2") == (
+        len(request_json.encode("utf-8")) + 1024
+    )
 
 
 def add_text(app_config, exam_id: str, role: str, filename: str, text: str) -> None:
@@ -47,12 +93,25 @@ def add_text(app_config, exam_id: str, role: str, filename: str, text: str) -> N
         )
         assert question is not None
         assert scope is not None
+        profile = load_stage3_profile(
+            app_config.curriculum_profile,
+            app_config.curriculum_manifest_path,
+        )
+        pipeline_run_id = db.ensure_legacy_pipeline_run(
+            app_config.database_path,
+            exam_id,
+            app_config.pipeline_mode,
+            condition_metadata={
+                "curriculum": profile.condition_metadata(scope.sha256)
+            },
+        )
         run_id = db.create_stage_run(
             app_config.database_path,
             exam_id,
             "stage2",
             None,
             [question.id, scope.id],
+            pipeline_run_id,
         )
         answer = {"answer_present": True, "answer_text": text}
         db.finish_stage_run(
@@ -401,11 +460,12 @@ def test_stage2_timeout_retry_result_is_used_by_stage3(
     run_stage(
         app_config, exam_id, "stage3", client_factory=fake_factory(stage3_client)
     )
-    stage3_run = db.stage_runs(app_config.database_path, exam_id)[-1]
+    stage3_runs = db.stage_runs(app_config.database_path, exam_id)
+    stage3_run = next(run for run in stage3_runs if run["stage"] == "stage3")
 
     assert stage2_run["status"] == "completed"
     assert [call[0] for call in stage2_calls] == ["failed", "completed"]
-    assert "独立答案" in json.loads(stage3_client.requests[0])["body"]["input"]
+    assert "独立答案" in json.loads(stage3_client.requests[1])["body"]["input"]
     roles = db.material_roles(app_config.database_path, exam_id)
     assert any(
         roles[material_id] == "independent_answer"
@@ -928,7 +988,7 @@ def test_direct_mode_skips_b_stages_and_reports_m0_read_only(
     )
     report = run_stage(config, exam_id, "stage6")["output"]
 
-    assert len(client.requests) == 4
+    assert len(client.requests) == 5
     assert m0["output"]["subquestions"][0]["question_validity"]["judgment"] == "valid"
     assert (
         m0["output"]["subquestions"][0]["target_answer_correctness"]["judgment"]
@@ -938,6 +998,8 @@ def test_direct_mode_skips_b_stages_and_reports_m0_read_only(
     assert {run["stage"] for run in stage_runs} == {
         "stage1",
         "stage3",
+        "stage3_scope",
+        "stage3_d8",
         "stage4",
         "stage5a",
         "stage6",
@@ -945,13 +1007,17 @@ def test_direct_mode_skips_b_stages_and_reports_m0_read_only(
     stage3_run = next(run for run in stage_runs if run["stage"] == "stage3")
     roles = db.material_roles(config.database_path, exam_id)
     stage3_roles = {roles[item] for item in stage3_run["input_material_ids"]}
-    stage3_request = json.loads(client.requests[1])["body"]["input"]
+    stage3_scope_request = json.loads(client.requests[1])["body"]["input"]
+    stage3_d8_request = json.loads(client.requests[2])["body"]["input"]
     assert stage3_roles == {"question", "scope", "target_answer"}
-    assert "B-DIRECT" not in stage3_request
+    assert "B-DIRECT" not in stage3_scope_request
+    assert "B-DIRECT" not in stage3_d8_request
     assert "B-DIRECT" not in client.requests[3]
     assert report["mode"] == "direct"
     assert report["completion"] == "complete"
     assert report["execution_status"] == "success"
+    assert "stage3_scope" not in report["stages"]
+    assert "stage3_d8" not in report["stages"]
     assert report["execution_status_reasons"]
     markdown = render_markdown(report)
     assert "Execution status: **success**" in markdown
@@ -1411,14 +1477,67 @@ def test_stage3_receives_full_materials_and_scope_roles(app_config) -> None:
     add_text(
         app_config, exam_id, "independent_answer", "b.tex", "B-UNIQUE"
     )
-    add_text(app_config, exam_id, "curriculum", "curriculum.txt", "CURRICULUM")
+    add_text(
+        app_config,
+        exam_id,
+        "curriculum",
+        "d8_reference.md",
+        "D8 TEST CURRICULUM\n",
+    )
     client = FakeClient()
 
-    run_stage(app_config, exam_id, "stage3", client_factory=fake_factory(client))
-    request = json.loads(client.requests[0])["body"]
+    result = run_stage(
+        app_config, exam_id, "stage3", client_factory=fake_factory(client)
+    )
+    scope_request = json.loads(client.requests[0])["body"]["input"]
+    d8_request = json.loads(client.requests[1])["body"]["input"]
 
-    for text in ("Q-UNIQUE", "SCOPE-UNIQUE", "A-UNIQUE", "B-UNIQUE", "CURRICULUM"):
-        assert text in request["input"]
+    for text in ("Q-UNIQUE", "SCOPE-UNIQUE", "A-UNIQUE"):
+        assert text in scope_request
+    assert "B-UNIQUE" not in scope_request
+    assert "CURRICULUM" not in scope_request
+    for text in ("Q-UNIQUE", "A-UNIQUE", "B-UNIQUE", "CURRICULUM"):
+        assert text in d8_request
+    assert "SCOPE-UNIQUE" not in d8_request
+
+    runs = db.stage_runs(app_config.database_path, exam_id)
+    parent = next(run for run in runs if run["id"] == result["stage_run_id"])
+    child_runs = {
+        run["stage"]: run
+        for run in runs
+        if run["variant"] == parent["id"]
+    }
+    roles_by_material = db.material_roles(app_config.database_path, exam_id)
+    child_inputs = {
+        run["stage"]: {
+            roles_by_material[material_id]
+            for material_id in run["input_material_ids"]
+        }
+        for run in child_runs.values()
+    }
+    assert child_inputs["stage3_scope"] == {
+        "question",
+        "scope",
+        "target_answer",
+    }
+    assert child_inputs["stage3_d8"] == {
+        "question",
+        "target_answer",
+        "independent_answer",
+        "curriculum",
+    }
+    assert len(
+        recorded_calls(
+            app_config.database_path,
+            child_runs["stage3_scope"]["id"],
+        )
+    ) == 1
+    assert len(
+        recorded_calls(
+            app_config.database_path,
+            child_runs["stage3_d8"]["id"],
+        )
+    ) == 1
 
 
 def test_stage4_receives_the_complete_question_without_answers(app_config) -> None:

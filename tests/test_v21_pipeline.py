@@ -82,6 +82,8 @@ def test_new_stage5_separates_inputs_and_direct_stage6_aggregates(app_config) ->
     assert report["execution_status"] == "success"
     assert set(report["question_reviews"]) == {"5q", "5qa"}
     assert set(report["answer_reviews"]) == {"5a"}
+    assert "stage3_scope" not in report["stages"]
+    assert "stage3_d8" not in report["stages"]
 
 
 def test_stage6_scopes_new_results_to_pipeline_run(app_config) -> None:
@@ -180,11 +182,25 @@ def test_run_pipeline_completes_direct_v21_flow(app_config) -> None:
         outputs=[
             {"question_count": 1},
             {"verdict": "pass", "findings": []},
-            {"verdict": "pass", "findings": []},
             _question_review(),
             _question_review(),
             _answer_review(),
-        ]
+        ],
+        stage3_outputs={
+            "scope": [{"findings": [], "verdict": "pass"}],
+            "d8": [
+                {
+                    "curriculum_classification": {
+                        "target_answer_A": {
+                            "subject_unit_labels": [],
+                            "abstain": True,
+                            "rationale": "test fixture abstention",
+                        },
+                        "independent_answer_B": None,
+                    }
+                }
+            ],
+        },
     )
     result = run_pipeline(config, exam_id, client_factory=lambda *_: client)
     assert result["report"]["execution_status"] == "success"

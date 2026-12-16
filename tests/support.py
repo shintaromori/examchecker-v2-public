@@ -22,9 +22,16 @@ def require_private_data_files(repository_root: Path, *relative_paths: str) -> N
 
 class FakeClient:
     def __init__(
-        self, outputs: list[dict | str] | None = None, finish_reason: str | None = None
+        self,
+        outputs: list[dict | str] | None = None,
+        finish_reason: str | None = None,
+        stage3_outputs: dict[str, list[dict | str]] | None = None,
     ) -> None:
         self.outputs = outputs or []
+        self.stage3_outputs = {
+            role: list(role_outputs)
+            for role, role_outputs in (stage3_outputs or {}).items()
+        }
         self.finish_reason = finish_reason
         self.requests: list[str] = []
         self.llm_requests: list[LLMRequest] = []
@@ -61,14 +68,54 @@ class FakeClient:
     def complete(self, request: LLMRequest, request_json: str) -> LLMResult:
         self.requests.append(request_json)
         self.llm_requests.append(request)
-        if self.outputs:
+        if request.stage == "stage3":
+            role = (
+                "scope"
+                if set(request.schema.get("properties", {}))
+                == {"findings", "verdict"}
+                else "d8"
+            )
+            role_outputs = self.stage3_outputs.get(role)
+            if role_outputs:
+                output = role_outputs.pop(0)
+            elif self.outputs:
+                output = self.outputs.pop(0)
+            elif role == "scope":
+                output = {"findings": [], "verdict": "pass"}
+            else:
+                classification = {
+                    "subject_unit_labels": [],
+                    "abstain": True,
+                    "rationale": "test fixture abstention",
+                }
+
+                def answer_supplied(section: str) -> bool:
+                    marker = f"\n\n{section}\n"
+                    if marker not in request.user:
+                        return False
+                    answer = request.user.split(marker, 1)[1].split("\n\n", 1)[0]
+                    return answer.strip() != "[not supplied]"
+
+                output = {
+                    "curriculum_classification": {
+                        "target_answer_A": (
+                            dict(classification)
+                            if answer_supplied("TARGET ANSWER A (verbatim):")
+                            else None
+                        ),
+                        "independent_answer_B": (
+                            dict(classification)
+                            if answer_supplied("INDEPENDENT ANSWER B (verbatim):")
+                            else None
+                        ),
+                    }
+                }
+        elif self.outputs:
             output = self.outputs.pop(0)
         elif request.stage == "stage1":
             output = {"question_count": 2}
         elif request.stage == "stage2":
             output = {"answer_present": True, "answer_text": "独立答案"}
-        elif request.stage == "stage3":
-            output = {"verdict": "pass", "findings": []}
         elif request.stage == "stage5a":
             output = {
                 "subquestions": [

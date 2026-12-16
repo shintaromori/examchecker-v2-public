@@ -33,6 +33,8 @@ class AppConfig:
     max_cloud_cost_usd: float
     stages: dict[str, StageSettings]
     pipeline_mode: str = "standard"
+    curriculum_profile: str | None = None
+    curriculum_manifest_path: Path | None = None
 
 
 @dataclass(frozen=True)

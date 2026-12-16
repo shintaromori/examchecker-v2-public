@@ -211,7 +211,8 @@ def test_level_three_stage2_warning_allows_use_and_preserves_pair_eligibility(
         "stage3",
         client_factory=_factory(stage3_client),
     )
-    assert "\t" in stage3_client.llm_requests[0].user
+    assert "\t" not in stage3_client.llm_requests[0].user
+    assert "\t" in stage3_client.llm_requests[1].user
     assert warning["id"] in db.stage_run_warning_event_ids(
         app_config.database_path, stage3_result["stage_run_id"]
     )

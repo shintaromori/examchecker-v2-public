@@ -16,9 +16,49 @@ REQUIRED_INPUT_ROLES = {
 }
 
 NEW_STAGE5_NAMES = ("5q", "5qa", "5qb", "5a", "5b")
+STAGE3_SUBCALL_NAMES = {"stage3_scope", "stage3_d8"}
+
+
+def _stage3_subcall_integrity_errors(
+    path: str,
+    parent_run: dict,
+    runs: list[dict],
+) -> list[str]:
+    errors: list[str] = []
+    for subcall_stage in ("stage3_scope", "stage3_d8"):
+        matching = [
+            run
+            for run in runs
+            if run["stage"] == subcall_stage
+            and run["variant"] == parent_run["id"]
+        ]
+        if len(matching) != 1:
+            errors.append(
+                f"{parent_run['id']}: expected one {subcall_stage} subcall run, "
+                f"found {len(matching)}"
+            )
+            continue
+        subcall_run = matching[0]
+        if (
+            parent_run["status"] == "completed"
+            and subcall_run["status"] != "completed"
+        ):
+            errors.append(
+                f"{parent_run['id']}: completed Stage 3 has non-completed "
+                f"{subcall_stage} subcall"
+            )
+        if (
+            subcall_run["status"] == "completed"
+            and db.llm_call_for_run(path, subcall_run["id"]) is None
+        ):
+            errors.append(
+                f"{parent_run['id']}: {subcall_stage} completed without an LLM call"
+            )
+    return errors
 
 
 def _build_new_report(
+    path: str,
     exam_id: str,
     pipeline_run_id: str,
     mode: str,
@@ -26,7 +66,7 @@ def _build_new_report(
 ) -> dict:
     latest: dict[str, dict] = {}
     for run in runs:
-        if run["stage"] != "stage6":
+        if run["stage"] != "stage6" and run["stage"] not in STAGE3_SUBCALL_NAMES:
             latest[run["stage"]] = run
     stages = {
         stage: [run]
@@ -60,6 +100,11 @@ def _build_new_report(
         and run["status"] == "completed"
         and run["output"] is None
     ]
+    for run in latest.values():
+        if run["stage"] == "stage3":
+            integrity_errors.extend(
+                _stage3_subcall_integrity_errors(path, run, runs)
+            )
     completion = "integrity_error" if integrity_errors else "complete" if not missing else "incomplete"
     execution_status = (
         "failed"
@@ -100,7 +145,10 @@ def build_report(
     if pipeline_run_id is not None and any(
         run["stage"] in NEW_STAGE5_NAMES for run in runs
     ):
-        return _build_new_report(exam_id, pipeline_run_id, mode, runs)
+        return _build_new_report(path, exam_id, pipeline_run_id, mode, runs)
+    external_runs = [
+        run for run in runs if run["stage"] not in STAGE3_SUBCALL_NAMES
+    ]
     roles_by_material = db.material_roles(path, exam_id)
     current_material_ids = db.latest_material_ids(path, exam_id)
     current_question_id = current_material_ids.get("question")
@@ -116,7 +164,7 @@ def build_report(
         except (RuntimeError, ValueError) as exc:
             independent_answer_error = str(exc)
     latest: dict[str, dict] = {}
-    for run in runs:
+    for run in external_runs:
         key = f"{run['stage']}:{run['variant']}" if run["variant"] else run["stage"]
         latest[key] = run
     latest_run_ids = {run["id"] for run in latest.values()}
@@ -139,7 +187,7 @@ def build_report(
     stage1_run = next(
         (
             run
-            for run in reversed(runs)
+            for run in reversed(external_runs)
             if run["stage"] == "stage1"
             and run["status"] == "completed"
             and isinstance(run["output"], dict)
@@ -163,7 +211,7 @@ def build_report(
             f"current independent_answer provenance is invalid: "
             f"{independent_answer_error}"
         )
-    for run in runs:
+    for run in external_runs:
         if run["status"] != "completed" or run["stage"] == "stage6":
             continue
         if run["output"] is None:
@@ -230,10 +278,13 @@ def build_report(
             integrity_errors.append(
                 f"{run['id']}: forbidden input roles: {', '.join(leaked_roles)}"
             )
-        if run["id"] in latest_run_ids and run["stage"] in {
+        if run["id"] in latest_run_ids and run["stage"] == "stage3":
+            integrity_errors.extend(
+                _stage3_subcall_integrity_errors(path, run, runs)
+            )
+        elif run["id"] in latest_run_ids and run["stage"] in {
             "stage1",
             "stage2",
-            "stage3",
             "stage4",
             "stage5a",
             "stage5b",

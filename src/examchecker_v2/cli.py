@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--pipeline-run-id")
 
     pipeline = commands.add_parser(
-        "run-pipeline", help="run the v2.1 Pipeline Run"
+        "run-pipeline", help="run one versioned Pipeline Run"
     )
     pipeline.add_argument("--exam-id", required=True)
     pipeline.add_argument("--repetition", type=int)

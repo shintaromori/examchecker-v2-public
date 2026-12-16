@@ -13,6 +13,12 @@ def test_sample_config_has_stage_specific_local_settings() -> None:
     config = load_config(project_root / "config.example.toml")
 
     assert config.pipeline_mode == "standard"
+    assert config.curriculum_profile == "high_school_math"
+    assert config.curriculum_manifest_path == (
+        project_root.parent
+        / "exammaker-curriculum-benchmark"
+        / "data/shared/curriculum/high_school_math.json"
+    ).resolve()
     assert set(config.stages) == {
         "stage1",
         "stage2",
@@ -36,6 +42,7 @@ def test_sample_config_has_stage_specific_local_settings() -> None:
     assert config.stages["stage2"].max_output_tokens == 32768
     assert config.stages["stage4"].max_output_tokens == 16384
     assert config.stages["stage5a"].max_output_tokens == 16384
+    assert config.stages["stage3"].model == "qwen3.8:27b"
     assert config.max_cloud_calls == 0
     assert config.max_cloud_cost_usd == 0
 
@@ -48,6 +55,39 @@ def test_legacy_config_defaults_to_standard(tmp_path: Path) -> None:
     path.write_text(contents)
 
     assert load_config(path).pipeline_mode == "standard"
+
+
+def test_legacy_config_can_omit_curriculum_profile(tmp_path: Path) -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    contents = (project_root / "config.example.toml").read_text()
+    contents = contents.replace(
+        '[curriculum]\nprofile = "high_school_math"\n'
+        'manifest = "../exammaker-curriculum-benchmark/data/shared/curriculum/high_school_math.json"\n\n',
+        "",
+        1,
+    )
+    path = tmp_path / "without-curriculum.toml"
+    path.write_text(contents)
+
+    config = load_config(path)
+
+    assert config.curriculum_profile is None
+    assert config.curriculum_manifest_path is None
+
+
+def test_config_rejects_unsupported_curriculum_profile(tmp_path: Path) -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    contents = (project_root / "config.example.toml").read_text()
+    path = tmp_path / "unsupported-profile.toml"
+    path.write_text(
+        contents.replace(
+            'profile = "high_school_math"',
+            'profile = "chemistry"',
+        )
+    )
+
+    with pytest.raises(ValueError, match="curriculum.profile"):
+        load_config(path)
 
 
 def test_direct_mode_is_loaded(tmp_path: Path) -> None:
